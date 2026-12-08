@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.3",
-  "versionName": "1.0.3",
-  "versionCode": 4,
-  "releaseTitle": "Dynamic Island v1.0.3 — 10x Fast Updater, Serial Music Queue & Compact Media Pill",
-  "changelog": "• 10x Faster In-App Updates: upgraded to a 10-connection parallel HTTP Range downloader with live MB/s speed + smaller ABI-specific arm64-v8a APK (~91.9 MB instead of 143 MB, saving ~51 MB per update)\n• Fixed Island Music Next/Previous ordering: playing any song from Home, Search, Playlist, Link, or Library now strictly follows serial order (1 -> 2 -> 3 -> ... and 3 -> 2 -> 1) without random jumps, with track numbers shown on every row and queue item\n• Fixed Compact Dynamic Island Media Pill size: playing music from Island Music, YouTube, or default music players now strictly respects your configured pill Width & Height (sleek album art + live visualizer bars) without stretching over your phone's status bar network/SIM icons",
-  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-arm64-v8a.apk",
-  "apkSizeBytesArm64": 96318222,
-  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-armeabi-v7a.apk",
-  "apkSizeBytesArmv7": 87896872,
-  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-arm64-v8a.apk",
-  "apkSizeBytes": 96318222,
-  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.3"
+  "tagName": "v1.0.4",
+  "versionName": "1.0.4",
+  "versionCode": 5,
+  "releaseTitle": "Dynamic Island v1.0.4 — Spotify & Shadhin Music Link Streaming",
+  "changelog": "• Fixed Spotify Link Streaming (Playlists, Albums, Tracks, Artists & spotify.link): upgraded to a 3-tier Embed + oEmbed + Link-Preview resolver that extracts full Spotify playlist/album tracklists (up to 25 songs in serial order) and streams them directly inside Island Music\n• Added Shadhin Music Support (shadhinmusic.com): paste or share Shadhin Music songs, albums, playlists, podcasts, and Bangla audiobooks with fast gzip metadata extraction and bilingual Bangla/English audio matching\n• Expanded Universal Music Link & Share Sheet support for YouTube, YT Music, Spotify, Shadhin Music, Apple Music, SoundCloud & more",
+  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.4/DynamicIsland-v1.0.4-arm64-v8a.apk",
+  "apkSizeBytesArm64": 96334606,
+  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.4/DynamicIsland-v1.0.4-armeabi-v7a.apk",
+  "apkSizeBytesArmv7": 87913256,
+  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.4/DynamicIsland-v1.0.4-arm64-v8a.apk",
+  "apkSizeBytes": 96334606,
+  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.4"
 }

@@ -121,6 +121,9 @@ object DownloaderUrlUtils {
             "reddit.com" in u -> "Reddit"
             "vimeo.com" in u -> "Vimeo"
             "soundcloud.com" in u -> "SoundCloud"
+            "spotify.com" in u || "spotify.link" in u || "spoti.fi" in u -> "Spotify"
+            "shadhinmusic.com" in u || "shadhin.co" in u -> "Shadhin Music"
+            "music.apple.com" in u -> "Apple Music"
             else -> "Web Media"
         }
     }

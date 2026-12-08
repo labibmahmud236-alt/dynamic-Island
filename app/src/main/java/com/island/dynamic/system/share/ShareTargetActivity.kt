@@ -76,7 +76,7 @@ class ShareTargetActivity : ComponentActivity() {
             ?.takeIf { DownloaderUrlUtils.isValidHttpUrl(it) }
         val platformLabel = sharedDownloadUrl?.let { DownloaderUrlUtils.detectPlatformLabel(it) }
         val isPlayableMusicUrl = sharedDownloadUrl != null &&
-            (MusicUrlParser.isYoutubeUrl(sharedDownloadUrl) || MusicUrlParser.isSpotifyOrAppleMusicUrl(sharedDownloadUrl))
+            MusicUrlParser.isSupportedMusicLink(sharedDownloadUrl)
 
         setContent {
             ShareChooserSheet(

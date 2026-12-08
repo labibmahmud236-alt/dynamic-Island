@@ -178,17 +178,34 @@ object MusicUrlParser {
         Regex("""youtube\.com/live/([A-Za-z0-9_-]{11})""")
     )
     private val LIST_ID_REGEX = Regex("""[?&]list=([A-Za-z0-9_-]+)""")
+    private val SPOTIFY_ENTITY_REGEX = Regex(
+        """open\.spotify\.com/(?:intl-[a-z]{2}(?:-[a-z]{2})?/)?(?:embed/)?(track|album|playlist|artist|episode|show)/([A-Za-z0-9]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val KNOWN_BARE_MUSIC_HOSTS = listOf(
+        "youtube.com",
+        "youtu.be",
+        "spotify.com",
+        "spotify.link",
+        "spoti.fi",
+        "shadhinmusic.com",
+        "shadhin.co",
+        "music.apple.com",
+        "soundcloud.com",
+        "jiosaavn.com",
+        "gaana.com",
+        "wynk.in",
+        "deezer.com",
+        "tidal.com"
+    )
 
     fun extractFirstUrl(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        val found = URL_REGEX.find(trimmed)?.value
+        val found = URL_REGEX.find(trimmed)?.value?.trimEnd('.', ',', ')', ']', ';')
         if (!found.isNullOrBlank()) return found
-        if (trimmed.contains("youtube.com", true) ||
-            trimmed.contains("youtu.be", true) ||
-            trimmed.contains("spotify.com", true) ||
-            trimmed.contains("music.apple.com", true)
-        ) {
+        if (KNOWN_BARE_MUSIC_HOSTS.any { trimmed.contains(it, ignoreCase = true) }) {
             return if (trimmed.startsWith("http", true)) trimmed else "https://$trimmed"
         }
         return trimmed
@@ -205,14 +222,51 @@ object MusicUrlParser {
     fun extractYoutubePlaylistId(url: String): String? =
         LIST_ID_REGEX.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.length >= 6 }
 
+    fun extractSpotifyEntity(url: String): Pair<String, String>? {
+        val m = SPOTIFY_ENTITY_REGEX.find(url) ?: return null
+        val type = m.groupValues[1].lowercase()
+        val id = m.groupValues[2]
+        return if (id.length >= 10) type to id else null
+    }
+
     fun isYoutubeUrl(url: String): Boolean {
         val lower = url.lowercase()
         return "youtube.com" in lower || "youtu.be" in lower
     }
 
-    fun isSpotifyOrAppleMusicUrl(url: String): Boolean {
+    fun isSpotifyUrl(url: String): Boolean {
         val lower = url.lowercase()
-        return "open.spotify.com" in lower || "spotify.link" in lower || "music.apple.com" in lower
+        return "spotify.com" in lower || "spotify.link" in lower || "spoti.fi" in lower || "spotify.app.link" in lower
+    }
+
+    fun isShadhinMusicUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return "shadhinmusic.com" in lower || "shadhin.co" in lower
+    }
+
+    fun isAppleMusicUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return "music.apple.com" in lower || "itunes.apple.com" in lower
+    }
+
+    fun isSpotifyOrAppleMusicUrl(url: String): Boolean =
+        isSpotifyUrl(url) || isAppleMusicUrl(url)
+
+    fun isSupportedMusicLink(url: String): Boolean {
+        val lower = url.lowercase()
+        return isYoutubeUrl(lower) ||
+            isSpotifyUrl(lower) ||
+            isShadhinMusicUrl(lower) ||
+            isAppleMusicUrl(lower) ||
+            "soundcloud.com" in lower ||
+            "jiosaavn.com" in lower ||
+            "saavn.com" in lower ||
+            "gaana.com" in lower ||
+            "wynk.in" in lower ||
+            "deezer.com" in lower ||
+            "tidal.com" in lower ||
+            "audiomack.com" in lower ||
+            "music.amazon." in lower
     }
 }
 

@@ -623,4 +623,87 @@ class IslandCoreUnitTests {
         }
         assertEquals(95_500_000L, chunks.sumOf { it.last - it.first + 1L })
     }
+
+    @Test
+    fun `spotify embed and shadhin music link parsers extract playlists tracks audiobooks and meta tags`() {
+        // URL detection & Spotify entity extraction
+        assertTrue(MusicUrlParser.isShadhinMusicUrl("https://shadhinmusic.com/details/BK/433/?type=AUDIOBOOK"))
+        assertTrue(MusicUrlParser.isSupportedMusicLink("https://shadhinmusic.com/details/BK/433/?type=AUDIOBOOK"))
+        assertTrue(MusicUrlParser.isSpotifyUrl("https://open.spotify.com/playlist/37i9dQZF1DX0XUfTFmNBRM?si=abc"))
+        assertEquals(
+            "playlist" to "37i9dQZF1DX0XUfTFmNBRM",
+            MusicUrlParser.extractSpotifyEntity("https://open.spotify.com/intl-en/playlist/37i9dQZF1DX0XUfTFmNBRM?si=xyz")
+        )
+        assertEquals(
+            "track" to "4cOdK2wGLETKBW3PvgPWqT",
+            MusicUrlParser.extractSpotifyEntity("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        )
+
+        // Spotify Embed __NEXT_DATA__ playlist parsing
+        val spotifyEmbedHtml = """
+            <html><body>
+            <script id="__NEXT_DATA__" type="application/json">
+            {
+              "props": {
+                "pageProps": {
+                  "state": {
+                    "data": {
+                      "entity": {
+                        "type": "playlist",
+                        "name": "Hot Hits Hindi",
+                        "trackList": [
+                          { "title": "Tu Mil Jaaye", "subtitle": "Arijit Singh,\u00A0Ed Sheeran", "duration": 215000 },
+                          { "title": "Samjhawan", "subtitle": "Arijit Singh", "duration": 269000 }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            </script></body></html>
+        """.trimIndent()
+        val parsedSpotify = YtMusicClient.parseSpotifyEmbedNextData(spotifyEmbedHtml)
+        assertEquals("playlist", parsedSpotify?.entityType)
+        assertEquals("Hot Hits Hindi", parsedSpotify?.title)
+        assertEquals(2, parsedSpotify?.tracks?.size)
+        assertEquals("Tu Mil Jaaye", parsedSpotify?.tracks?.get(0)?.title)
+        assertEquals("Arijit Singh, Ed Sheeran", parsedSpotify?.tracks?.get(0)?.artist)
+
+        // Shadhin Music Audiobook metadata parsing (exact real-world structure)
+        val shadhinBookHtml = """
+            <html><head>
+              <meta property="og:title" content="Book : Mayabi Jochnar Bosonte | Author : Mostaque Ahamed"/>
+              <meta content="Listen to &#x27;Mayabi Jochnar Bosonte&#x27; by Mostaque Ahamed, narrated by Arin." property="og:description"/>
+            </head><body><script>self.__next_f.push([1,"{\"titleBn\":\"মায়াবী জোছনার বসন্তে\"}"])</script></body></html>
+        """.trimIndent()
+        val shadhinBook = YtMusicClient.parseShadhinHtmlMetadata(
+            "https://shadhinmusic.com/details/BK/433/?type=AUDIOBOOK",
+            shadhinBookHtml
+        )
+        assertEquals("Mayabi Jochnar Bosonte", shadhinBook?.title)
+        assertEquals("Mostaque Ahamed", shadhinBook?.artistOrAuthor)
+        assertEquals("মায়াবী জোছনার বসন্তে", shadhinBook?.banglaTitle)
+        assertEquals("Audiobook", shadhinBook?.contentKind)
+
+        // Shadhin Music Song metadata parsing + placeholder rejection
+        val shadhinSongHtml = """
+            <html><head>
+              <meta property="og:title" content="Amar Bhitor Bahire by Habib Wahid | Shadhin Music"/>
+            </head></html>
+        """.trimIndent()
+        val shadhinSong = YtMusicClient.parseShadhinHtmlMetadata("https://shadhinmusic.com/details/S/5521", shadhinSongHtml)
+        assertEquals("Amar Bhitor Bahire", shadhinSong?.title)
+        assertEquals("Habib Wahid", shadhinSong?.artistOrAuthor)
+        assertEquals("Song", shadhinSong?.contentKind)
+
+        val shadhinInvalidHtml = """<meta property="og:title" content="undefined by undefined"/>"""
+        assertNull(YtMusicClient.parseShadhinHtmlMetadata("https://shadhinmusic.com/details/S/100", shadhinInvalidHtml))
+
+        // Flexible meta tag order & HTML entity decoding
+        assertEquals(
+            "Listen to 'Mayabi' & more",
+            YtMusicClient.extractHtmlMetaContent("""<meta content="Listen to &#x27;Mayabi&#x27; &amp; more" property="og:description"/>""", "og:description")
+        )
+    }
 }

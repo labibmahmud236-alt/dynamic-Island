@@ -4,7 +4,10 @@ import android.content.Context
 import com.island.dynamic.tools.downloader.YoutubeDlEngineHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,6 +42,8 @@ object YtMusicClient {
     private const val WEB_REMIX_VERSION = "1.20250101.01.00"
     private const val WEB_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private const val LINK_PREVIEW_USER_AGENT =
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
     private const val VISIONOS_104_VERSION = "1.04"
     private const val VISIONOS_104_UA =
@@ -343,13 +348,17 @@ object YtMusicClient {
 
     /**
      * Resolves ANY pasted YouTube / YouTube Music playlist URL, single song/gojol URL,
-     * or Spotify/Apple Music URL into streamable audio tracks without downloading anything.
+     * Spotify (track/playlist/album/artist/episode/short link), Shadhin Music (song/album/playlist/podcast/audiobook),
+     * Apple Music, SoundCloud, or general music webpage URL into streamable audio tracks without downloading anything.
      */
     suspend fun resolveFromSharedLink(rawInput: String): Result<MusicLinkImportResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanUrl = MusicUrlParser.extractFirstUrl(rawInput)
-            if (cleanUrl.isBlank()) throw IllegalArgumentException("Paste a valid YouTube or Music link")
+            if (cleanUrl.isBlank() || (!cleanUrl.startsWith("http://", true) && !cleanUrl.startsWith("https://", true))) {
+                throw IllegalArgumentException("Paste a valid YouTube, Spotify, Shadhin Music, or Apple Music link")
+            }
 
+            // 1) YouTube / YouTube Music playlists & videos
             val listId = MusicUrlParser.extractYoutubePlaylistId(cleanUrl)
             val videoId = MusicUrlParser.extractYoutubeVideoId(cleanUrl)
 
@@ -366,7 +375,6 @@ object YtMusicClient {
             }
 
             if (!videoId.isNullOrBlank()) {
-                // Load the single song/gojol AND its related Mix tracks via /next
                 val radioTracks = getRadioQueue(videoId).getOrDefault(emptyList())
                 val directTrack = radioTracks.firstOrNull { it.videoId == videoId }
                     ?: fetchSingleVideoTrack(videoId).getOrNull()
@@ -388,34 +396,553 @@ object YtMusicClient {
                 )
             }
 
-            if (MusicUrlParser.isSpotifyOrAppleMusicUrl(cleanUrl)) {
-                val html = httpGet(cleanUrl, mapOf("User-Agent" to WEB_USER_AGENT))
-                val ogTitle = Regex("""<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-                val ogDesc = Regex("""<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-                val searchPhrase = listOf(ogTitle, ogDesc.substringBefore("·").substringBefore("•").trim())
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-                    .replace("&amp;", "&")
-                    .replace("&#x27;", "'")
-                    .take(90)
-                if (searchPhrase.isBlank()) throw IllegalStateException("Could not read title from shared music link")
-                val found = searchCombined(searchPhrase, MusicSearchFilter.ALL).getOrThrow()
-                if (found.tracks.isEmpty()) throw IllegalStateException("No matching playable audio found for \"$searchPhrase\"")
-                return@runCatching MusicLinkImportResult(
-                    title = ogTitle.ifBlank { searchPhrase },
-                    subtitle = "Matched ${found.tracks.size} playable audio tracks",
-                    sourceUrl = cleanUrl,
-                    playlistId = null,
-                    tracks = found.tracks,
-                    startVideoId = found.tracks.first().videoId
-                )
+            // 2) Spotify (tracks, playlists, albums, artists, episodes & spotify.link short URLs)
+            if (MusicUrlParser.isSpotifyUrl(cleanUrl)) {
+                return@runCatching resolveSpotifyLink(cleanUrl)
             }
 
-            throw IllegalArgumentException("Supported links: YouTube / YT Music playlists, songs, Shorts, Spotify & Apple Music")
+            // 3) Shadhin Music (Bangla songs, albums, playlists, podcasts & audiobooks)
+            if (MusicUrlParser.isShadhinMusicUrl(cleanUrl)) {
+                return@runCatching resolveShadhinMusicLink(cleanUrl)
+            }
+
+            // 4) Apple Music, SoundCloud, JioSaavn, or any other music webpage link
+            return@runCatching resolveGenericMusicWebLink(cleanUrl)
         }
     }
+
+    internal data class ExternalTrackSeed(
+        val title: String,
+        val artist: String = "",
+        val durationMs: Long = 0L
+    )
+
+    internal data class SpotifyEmbedParsed(
+        val entityType: String,
+        val title: String,
+        val subtitle: String,
+        val tracks: List<ExternalTrackSeed>
+    )
+
+    internal data class ShadhinMetaParsed(
+        val title: String,
+        val banglaTitle: String = "",
+        val artistOrAuthor: String = "",
+        val contentKind: String = "Music",
+        val trackSeeds: List<ExternalTrackSeed> = emptyList()
+    )
+
+    private suspend fun resolveSpotifyLink(originalUrl: String): MusicLinkImportResult {
+        // Step 0: Resolve short links (spotify.link / spoti.fi) to canonical open.spotify.com URL
+        var canonicalUrl = originalUrl
+        var entity = MusicUrlParser.extractSpotifyEntity(canonicalUrl)
+        if (entity == null) {
+            runCatching {
+                val (finalUrl, _) = httpGetWithFinalUrl(
+                    startUrl = originalUrl,
+                    headers = mapOf("User-Agent" to LINK_PREVIEW_USER_AGENT),
+                    maxBytes = 16 * 1024
+                )
+                canonicalUrl = finalUrl
+                entity = MusicUrlParser.extractSpotifyEntity(finalUrl)
+            }
+        }
+
+        // Step 1: Official Spotify Embed endpoint (full tracklist for playlists/albums/artists + exact track metadata)
+        val parsedEmbed = entity?.let { (kind, id) ->
+            runCatching {
+                val (_, embedHtml) = httpGetWithFinalUrl(
+                    startUrl = "https://open.spotify.com/embed/$kind/$id",
+                    headers = mapOf("User-Agent" to WEB_USER_AGENT, "Accept-Language" to "en-US,en;q=0.9"),
+                    maxBytes = 384 * 1024
+                )
+                parseSpotifyEmbedNextData(embedHtml)
+            }.getOrNull()
+        }
+
+        if (parsedEmbed != null) {
+            if (parsedEmbed.tracks.isNotEmpty()) {
+                val matched = matchExternalTracksToYoutube(parsedEmbed.tracks.take(25))
+                if (matched.isNotEmpty()) {
+                    val label = parsedEmbed.entityType.replaceFirstChar { it.uppercase() }.ifBlank { "Playlist" }
+                    return MusicLinkImportResult(
+                        title = parsedEmbed.title.ifBlank { "Spotify $label" },
+                        subtitle = "Spotify $label • ${matched.size} playable audio tracks",
+                        sourceUrl = originalUrl,
+                        playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
+                        tracks = matched,
+                        startVideoId = matched.first().videoId
+                    )
+                }
+            }
+
+            // Single track / episode / show from Spotify Embed
+            val query = listOf(parsedEmbed.title, parsedEmbed.subtitle)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .trim()
+            if (query.isNotBlank()) {
+                val filter = if (parsedEmbed.entityType.equals("track", true)) MusicSearchFilter.SONGS else MusicSearchFilter.ALL
+                val found = searchCombined(query, filter).getOrNull()
+                    ?.takeIf { it.tracks.isNotEmpty() }
+                    ?: searchCombined(query, MusicSearchFilter.ALL).getOrNull()
+                if (found != null && found.tracks.isNotEmpty()) {
+                    val lead = found.tracks.first()
+                    val radio = if (parsedEmbed.entityType.equals("track", true)) {
+                        getRadioQueue(lead.videoId).getOrDefault(emptyList())
+                    } else emptyList()
+                    val combined = (listOf(lead) + found.tracks.drop(1).take(12) + radio).distinctBy { it.videoId }
+                    return MusicLinkImportResult(
+                        title = parsedEmbed.title.ifBlank { lead.title },
+                        subtitle = "Spotify • ${combined.size} playable tracks ready",
+                        sourceUrl = originalUrl,
+                        playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
+                        tracks = combined,
+                        startVideoId = lead.videoId
+                    )
+                }
+            }
+        }
+
+        // Step 2: Spotify oEmbed API (works cleanly even when embed page has no trackList)
+        val cleanOembedTarget = entity?.let { (kind, id) -> "https://open.spotify.com/$kind/$id" } ?: canonicalUrl
+        var titleCandidate = ""
+        var descCandidate = ""
+        runCatching {
+            val encoded = URLEncoder.encode(cleanOembedTarget, "UTF-8")
+            val (_, rawOembed) = httpGetWithFinalUrl(
+                startUrl = "https://open.spotify.com/oembed?url=$encoded",
+                headers = mapOf("User-Agent" to WEB_USER_AGENT),
+                maxBytes = 32 * 1024
+            )
+            val obj = JSONObject(rawOembed)
+            titleCandidate = decodeHtmlEntities(obj.optString("title").trim())
+        }
+
+        // Step 3: Link-preview crawler UA on open.spotify.com (returns real og:title + og:description!)
+        runCatching {
+            val (_, previewHtml) = httpGetWithFinalUrl(
+                startUrl = canonicalUrl,
+                headers = mapOf("User-Agent" to LINK_PREVIEW_USER_AGENT, "Accept-Language" to "en-US,en;q=0.9"),
+                maxBytes = 96 * 1024
+            )
+            val ogTitle = extractHtmlMetaContent(previewHtml, "og:title")
+                .ifBlank { extractHtmlMetaContent(previewHtml, "twitter:title") }
+            val ogDesc = extractHtmlMetaContent(previewHtml, "og:description")
+                .ifBlank { extractHtmlMetaContent(previewHtml, "description") }
+            if (titleCandidate.isBlank() && ogTitle.isNotBlank() && !isGenericSpotifyPlaceholder(ogTitle)) {
+                titleCandidate = ogTitle
+            }
+            if (ogDesc.isNotBlank() && !isGenericSpotifyPlaceholder(ogDesc)) {
+                descCandidate = ogDesc
+            }
+        }
+
+        val cleanTitle = titleCandidate
+            .replace(Regex("""\s*[|\-–—]\s*Spotify.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val artistHint = descCandidate
+            .replace(Regex("""Listen to .+ on Spotify\.?""", RegexOption.IGNORE_CASE), "")
+            .substringBefore("·")
+            .substringBefore("•")
+            .substringBefore("Cover -")
+            .replace("and more", "", ignoreCase = true)
+            .trim()
+
+        if (cleanTitle.isBlank() || isGenericSpotifyPlaceholder(cleanTitle)) {
+            throw IllegalStateException(
+                "This Spotify playlist or link is private or account-only. Make the playlist Public in Spotify or share a public song, album, or playlist link."
+            )
+        }
+
+        // If it's a Spotify playlist/mix and we got its title, check for matching YT Music playlist OR combined songs
+        val searchQuery = if (entity?.first == "playlist") {
+            listOf(cleanTitle, artistHint.take(45)).filter { it.isNotBlank() }.joinToString(" ").take(90)
+        } else {
+            listOf(cleanTitle, artistHint.take(45)).filter { it.isNotBlank() }.joinToString(" ").take(90)
+        }
+
+        val found = searchCombined(searchQuery, MusicSearchFilter.ALL).getOrNull()
+            ?: searchCombined(cleanTitle, MusicSearchFilter.ALL).getOrThrow()
+
+        var tracks = found.tracks
+        if (entity?.first == "playlist" && found.playlists.isNotEmpty()) {
+            val plTracks = getPlaylistDetails(found.playlists.first().browseId).getOrNull()?.tracks.orEmpty()
+            if (plTracks.size > tracks.size) {
+                tracks = plTracks
+            }
+        }
+        if (tracks.isEmpty()) {
+            throw IllegalStateException("No matching playable audio found for \"$cleanTitle\"")
+        }
+
+        return MusicLinkImportResult(
+            title = cleanTitle,
+            subtitle = "Spotify • ${tracks.size} playable audio tracks matched",
+            sourceUrl = originalUrl,
+            playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
+            tracks = tracks,
+            startVideoId = tracks.first().videoId
+        )
+    }
+
+    private suspend fun resolveShadhinMusicLink(originalUrl: String): MusicLinkImportResult {
+        val (finalUrl, html) = httpGetWithFinalUrl(
+            startUrl = originalUrl,
+            headers = mapOf("User-Agent" to WEB_USER_AGENT, "Accept-Language" to "en-US,en;q=0.9,bn;q=0.8"),
+            maxBytes = 3 * 1024 * 1024
+        )
+        val meta = parseShadhinHtmlMetadata(finalUrl, html)
+            ?: throw IllegalStateException("Could not read song or audiobook details from this Shadhin Music link")
+
+        // If Shadhin page exposes multiple distinct public song titles (album/playlist), resolve them in serial order
+        if (meta.trackSeeds.size >= 2 && meta.contentKind != "Audiobook") {
+            val matched = matchExternalTracksToYoutube(meta.trackSeeds.take(20))
+            if (matched.isNotEmpty()) {
+                return MusicLinkImportResult(
+                    title = meta.title,
+                    subtitle = "Shadhin Music (${meta.contentKind}) • ${matched.size} playable tracks",
+                    sourceUrl = originalUrl,
+                    playlistId = null,
+                    tracks = matched,
+                    startVideoId = matched.first().videoId
+                )
+            }
+        }
+
+        // Build rich Bengali + English search queries so Shadhin Bangla songs, gojol, podcasts & audiobooks match accurately
+        val queries = LinkedHashSet<String>()
+        val mainQuery = listOf(meta.title, meta.artistOrAuthor).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (mainQuery.isNotBlank()) queries.add(mainQuery)
+        if (meta.banglaTitle.isNotBlank()) {
+            queries.add(listOf(meta.banglaTitle, meta.artistOrAuthor).filter { it.isNotBlank() }.joinToString(" ").trim())
+            queries.add(meta.banglaTitle)
+        }
+        if (meta.contentKind.equals("Audiobook", ignoreCase = true) && mainQuery.isNotBlank()) {
+            queries.add("$mainQuery audio book")
+            if (meta.banglaTitle.isNotBlank()) queries.add("${meta.banglaTitle} গল্প অডিও বুক")
+        }
+        if (meta.title.isNotBlank()) queries.add(meta.title)
+
+        val merged = LinkedHashMap<String, MusicTrack>()
+        coroutineScope {
+            val jobs = queries.take(3).map { q ->
+                async {
+                    val yt = searchCombined(q, MusicSearchFilter.ALL).getOrNull()?.tracks.orEmpty()
+                    val web = if (yt.size < 4) searchYoutubeWeb(q).getOrNull()?.tracks.orEmpty() else emptyList()
+                    yt + web
+                }
+            }
+            jobs.awaitAll().flatten().forEach { tr ->
+                merged.putIfAbsent(tr.videoId, tr)
+            }
+        }
+
+        val tracks = merged.values.toList()
+        if (tracks.isEmpty()) {
+            throw IllegalStateException("No playable audio matches found for \"${meta.title}\"")
+        }
+
+        val displayTitle = if (meta.artistOrAuthor.isNotBlank() && !meta.title.contains(meta.artistOrAuthor, true)) {
+            "${meta.title} • ${meta.artistOrAuthor}"
+        } else meta.title
+
+        return MusicLinkImportResult(
+            title = displayTitle,
+            subtitle = "Shadhin Music (${meta.contentKind}) • ${tracks.size} playable audio tracks",
+            sourceUrl = originalUrl,
+            playlistId = null,
+            tracks = tracks,
+            startVideoId = tracks.first().videoId
+        )
+    }
+
+    private suspend fun resolveGenericMusicWebLink(originalUrl: String): MusicLinkImportResult {
+        val previewHtml = runCatching {
+            httpGetWithFinalUrl(
+                startUrl = originalUrl,
+                headers = mapOf("User-Agent" to LINK_PREVIEW_USER_AGENT, "Accept-Language" to "en-US,en;q=0.9"),
+                maxBytes = 128 * 1024
+            ).second
+        }.getOrElse {
+            httpGetWithFinalUrl(
+                startUrl = originalUrl,
+                headers = mapOf("User-Agent" to WEB_USER_AGENT, "Accept-Language" to "en-US,en;q=0.9"),
+                maxBytes = 128 * 1024
+            ).second
+        }
+
+        val rawTitle = extractHtmlMetaContent(previewHtml, "og:title")
+            .ifBlank { extractHtmlMetaContent(previewHtml, "twitter:title") }
+            .ifBlank { extractHtmlTitleTag(previewHtml) }
+        val rawDesc = extractHtmlMetaContent(previewHtml, "og:description")
+            .ifBlank { extractHtmlMetaContent(previewHtml, "description") }
+
+        val cleanTitle = rawTitle
+            .replace(Regex("""\s*[|\-–—]\s*(?:Apple Music|SoundCloud|JioSaavn|Gaana|Wynk|Deezer|TIDAL|Shadhin Music|Amazon Music).*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+on\s+(?:Apple Music|Spotify|SoundCloud|Shadhin Music).*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val hint = rawDesc
+            .replace(Regex("""Listen to .+ on (?:Apple Music|Spotify|SoundCloud|Shadhin Music)\.?""", RegexOption.IGNORE_CASE), "")
+            .substringBefore("·")
+            .substringBefore("•")
+            .trim()
+            .take(50)
+
+        val searchPhrase = buildString {
+            append(cleanTitle)
+            if (hint.isNotBlank() && !cleanTitle.contains(hint, ignoreCase = true)) {
+                if (isNotEmpty()) append(' ')
+                append(hint)
+            }
+        }.trim().take(95)
+
+        if (searchPhrase.isBlank()) {
+            throw IllegalStateException("Could not read title from this music link")
+        }
+
+        val found = searchCombined(searchPhrase, MusicSearchFilter.ALL).getOrNull()
+            ?.takeIf { it.tracks.isNotEmpty() }
+            ?: searchCombined(cleanTitle, MusicSearchFilter.ALL).getOrThrow()
+
+        if (found.tracks.isEmpty()) {
+            throw IllegalStateException("No matching playable audio found for \"$cleanTitle\"")
+        }
+
+        return MusicLinkImportResult(
+            title = cleanTitle.ifBlank { searchPhrase },
+            subtitle = "Matched ${found.tracks.size} playable audio tracks",
+            sourceUrl = originalUrl,
+            playlistId = null,
+            tracks = found.tracks,
+            startVideoId = found.tracks.first().videoId
+        )
+    }
+
+    private suspend fun matchExternalTracksToYoutube(seeds: List<ExternalTrackSeed>): List<MusicTrack> = coroutineScope {
+        val semaphore = Semaphore(6)
+        val indexedMatches = seeds.mapIndexed { idx, seed ->
+            async {
+                semaphore.withPermit {
+                    val primaryArtist = seed.artist.split(",", "•", "·").firstOrNull().orEmpty().trim()
+                    val q = listOf(seed.title, primaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
+                    if (q.isBlank()) return@withPermit idx to null
+                    val match = search(q, MusicSearchFilter.SONGS).getOrNull()?.tracks?.firstOrNull()
+                        ?: searchYoutubeWeb(q).getOrNull()?.tracks?.firstOrNull()
+                    idx to match
+                }
+            }
+        }.awaitAll()
+
+        val seenIds = HashSet<String>()
+        val ordered = ArrayList<MusicTrack>(indexedMatches.size)
+        indexedMatches.sortedBy { it.first }.forEach { (_, track) ->
+            if (track != null && seenIds.add(track.videoId)) {
+                ordered.add(track)
+            }
+        }
+        ordered
+    }
+
+    private fun isGenericSpotifyPlaceholder(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        return lower.isBlank() ||
+            lower == "spotify" ||
+            lower.startsWith("spotify – web player") ||
+            lower.startsWith("spotify - web player") ||
+            lower.startsWith("page not found") ||
+            lower.contains("music for everyone")
+    }
+
+    internal fun parseSpotifyEmbedNextData(html: String): SpotifyEmbedParsed? {
+        val m = Regex("""<script[^>]+id=["']__NEXT_DATA__["'][^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html) ?: return null
+        val root = runCatching { JSONObject(m.groupValues[1]) }.getOrNull() ?: return null
+        val entity = root.optJSONObject("props")
+            ?.optJSONObject("pageProps")
+            ?.optJSONObject("state")
+            ?.optJSONObject("data")
+            ?.optJSONObject("entity") ?: return null
+
+        val entityType = entity.optString("type").trim()
+        val name = cleanSpotifyText(entity.optString("name"))
+        if (name.isBlank()) return null
+
+        val artistNames = ArrayList<String>()
+        val artistsArr = entity.optJSONArray("artists")
+        if (artistsArr != null) {
+            for (i in 0 until artistsArr.length()) {
+                val aName = cleanSpotifyText(artistsArr.optJSONObject(i)?.optString("name").orEmpty())
+                if (aName.isNotBlank()) artistNames.add(aName)
+            }
+        }
+        val subtitle = artistNames.joinToString(", ")
+            .ifBlank { cleanSpotifyText(entity.optString("subtitle")) }
+
+        val seeds = ArrayList<ExternalTrackSeed>()
+        val trackList = entity.optJSONArray("trackList")
+        if (trackList != null) {
+            for (i in 0 until trackList.length()) {
+                val item = trackList.optJSONObject(i) ?: continue
+                val tTitle = cleanSpotifyText(item.optString("title"))
+                val tArtist = cleanSpotifyText(item.optString("subtitle"))
+                val dur = item.optLong("duration", 0L)
+                if (tTitle.isNotBlank()) {
+                    seeds.add(ExternalTrackSeed(title = tTitle, artist = tArtist, durationMs = dur))
+                }
+            }
+        }
+        return SpotifyEmbedParsed(
+            entityType = entityType,
+            title = name,
+            subtitle = subtitle,
+            tracks = seeds
+        )
+    }
+
+    internal fun parseShadhinHtmlMetadata(url: String, html: String): ShadhinMetaParsed? {
+        val ogTitle = extractHtmlMetaContent(html, "og:title")
+            .ifBlank { extractHtmlTitleTag(html) }
+        val ogDesc = extractHtmlMetaContent(html, "og:description")
+            .ifBlank { extractHtmlMetaContent(html, "description") }
+
+        val lowerUrl = url.lowercase()
+        val kind = when {
+            "/details/bk/" in lowerUrl || "type=aud" in lowerUrl || ogTitle.startsWith("Book :", true) -> "Audiobook"
+            "/details/pd/" in lowerUrl || "podcast" in lowerUrl -> "Podcast"
+            "/details/p/" in lowerUrl -> "Playlist"
+            "/details/r/" in lowerUrl -> "Album"
+            "/details/a/" in lowerUrl -> "Artist"
+            else -> "Song"
+        }
+
+        // Check for Shadhin's placeholder/not-found titles
+        val lowerTitle = ogTitle.lowercase()
+        if (ogTitle.isBlank() ||
+            "undefined by undefined" in lowerTitle ||
+            "not found" in lowerTitle ||
+            lowerTitle.startsWith("discover curated playlists")
+        ) {
+            return null
+        }
+
+        var cleanTitle = ogTitle
+            .replace(Regex("""\s*[|\-–—]\s*Shadhin Music.*$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*-\s*Listen Online.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        var artistOrAuthor = ""
+
+        // Pattern 1: "Book : Mayabi Jochnar Bosonte | Author : Mostaque Ahamed"
+        val bookMatch = Regex("""Book\s*:\s*(.+?)\s*\|\s*Author\s*:\s*(.+)$""", RegexOption.IGNORE_CASE).find(cleanTitle)
+        if (bookMatch != null) {
+            cleanTitle = bookMatch.groupValues[1].trim()
+            artistOrAuthor = bookMatch.groupValues[2].trim()
+        } else {
+            // Pattern 2: "<Title> by <Artist>"
+            val byMatch = Regex("""^(.+?)\s+by\s+(.+)$""", RegexOption.IGNORE_CASE).find(cleanTitle)
+            if (byMatch != null) {
+                cleanTitle = byMatch.groupValues[1].trim()
+                artistOrAuthor = byMatch.groupValues[2].trim()
+            } else {
+                cleanTitle = cleanTitle
+                    .replace(Regex("""^(?:Song|Book|Album|Playlist|Podcast|Artist)\s*:\s*""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+            }
+        }
+
+        if (artistOrAuthor.isBlank() && ogDesc.isNotBlank()) {
+            val descBy = Regex("""by\s+([^,.\n|]+)""", RegexOption.IGNORE_CASE).find(ogDesc)
+            if (descBy != null) {
+                val extracted = descBy.groupValues[1]
+                    .replace(Regex("""\s+on\s+Shadhin.*$""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                if (!extracted.equals("undefined", ignoreCase = true) && extracted.length in 2..60) {
+                    artistOrAuthor = extracted
+                }
+            }
+        }
+
+        // Extract optional Bengali title from Next.js SSR metadata (e.g. "titleBn":"মায়াবী জোছনার বসন্তে")
+        val unesc = html.replace("\\\"", "\"")
+        val titleBn = Regex(""""titleBn"\s*:\s*"([^"]{2,100})"""").find(unesc)
+            ?.groupValues?.getOrNull(1)
+            ?.let { decodeHtmlEntities(it).trim() }
+            ?.takeIf { !it.contains("পর্ব") && !it.equals("null", true) }
+            .orEmpty()
+
+        // Extract public track names for multi-song playlists/albums if present
+        val trackSeeds = ArrayList<ExternalTrackSeed>()
+        if (kind == "Playlist" || kind == "Album") {
+            val seen = HashSet<String>()
+            val songRegex = Regex(""""(?:titleEn|contentName|title)"\s*:\s*"([^"]{2,90})"[^\}]{0,240}"(?:artistName|artists)"\s*:\s*"([^"]{1,80})"""")
+            songRegex.findAll(unesc).forEach { m ->
+                val t = decodeHtmlEntities(m.groupValues[1]).trim()
+                val a = decodeHtmlEntities(m.groupValues[2]).trim()
+                if (t.isNotBlank() && !t.equals(cleanTitle, true) && seen.add(t.lowercase())) {
+                    trackSeeds.add(ExternalTrackSeed(title = t, artist = a))
+                }
+            }
+        }
+
+        if (cleanTitle.isBlank() || cleanTitle.equals("undefined", true)) return null
+        return ShadhinMetaParsed(
+            title = cleanTitle,
+            banglaTitle = titleBn,
+            artistOrAuthor = artistOrAuthor.takeUnless { it.equals("undefined", true) }.orEmpty(),
+            contentKind = kind,
+            trackSeeds = trackSeeds
+        )
+    }
+
+    internal fun extractHtmlMetaContent(html: String, propertyOrName: String): String {
+        val escaped = Regex.escape(propertyOrName)
+        val p1 = Regex(
+            """<meta[^>]+(?:property|name)=["']$escaped["'][^>]+content=["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.getOrNull(1)
+        if (!p1.isNullOrBlank()) return decodeHtmlEntities(p1.trim())
+
+        val p2 = Regex(
+            """<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']$escaped["']""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.getOrNull(1)
+        if (!p2.isNullOrBlank()) return decodeHtmlEntities(p2.trim())
+        return ""
+    }
+
+    internal fun extractHtmlTitleTag(html: String): String {
+        val raw = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)?.groupValues?.getOrNull(1).orEmpty()
+        return decodeHtmlEntities(raw.replace(Regex("\\s+"), " ").trim())
+    }
+
+    internal fun decodeHtmlEntities(raw: String): String {
+        if (raw.isEmpty()) return ""
+        var s = raw
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&#x27;", "'")
+            .replace("&#39;", "'")
+            .replace("&#8217;", "'")
+            .replace("&#8216;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+            .replace("&ndash;", "-")
+            .replace("&mdash;", "-")
+            .replace('\u00A0', ' ')
+        s = Regex("""&#x([0-9a-fA-F]+);""").replace(s) { m ->
+            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+        }
+        s = Regex("""&#(\d+);""").replace(s) { m ->
+            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+        }
+        return s.replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun cleanSpotifyText(raw: String): String =
+        decodeHtmlEntities(raw).replace('\u00A0', ' ').trim()
 
     private suspend fun fetchSingleVideoTrack(videoId: String): Result<MusicTrack> = runCatching {
         val vd = getVisitorData()
@@ -1325,6 +1852,60 @@ object YtMusicClient {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun httpGetWithFinalUrl(
+        startUrl: String,
+        headers: Map<String, String>,
+        maxBytes: Int = 512 * 1024
+    ): Pair<String, String> {
+        var current = startUrl
+        repeat(6) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 12_000
+                readTimeout = 25_000
+                setRequestProperty("Accept-Encoding", "gzip")
+                headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location").orEmpty()
+                conn.disconnect()
+                if (loc.isBlank()) throw IllegalStateException("Empty redirect location")
+                current = if (loc.startsWith("http", ignoreCase = true)) loc else URL(URL(current), loc).toString()
+            } else {
+                try {
+                    val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val isGzip = conn.contentEncoding?.contains("gzip", ignoreCase = true) == true
+                    val stream = if (rawStream != null && isGzip) {
+                        java.util.zip.GZIPInputStream(rawStream)
+                    } else {
+                        rawStream
+                    }
+                    val buf = ByteArray(16 * 1024)
+                    val out = java.io.ByteArrayOutputStream()
+                    if (stream != null) {
+                        stream.use { input ->
+                            var remaining = maxBytes
+                            while (remaining > 0) {
+                                val read = input.read(buf, 0, minOf(buf.size, remaining))
+                                if (read == -1) break
+                                out.write(buf, 0, read)
+                                remaining -= read
+                            }
+                        }
+                    }
+                    val text = out.toString("UTF-8")
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                    return current to text
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+        throw IllegalStateException("Too many redirects")
     }
 
     private fun httpGet(url: String, headers: Map<String, String>): String {

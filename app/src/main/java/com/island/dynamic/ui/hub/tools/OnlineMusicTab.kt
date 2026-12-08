@@ -679,13 +679,13 @@ private fun LinkImportSubTab(
         CrestCard(padding = PaddingValues(11.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Stream Any YouTube Link or Playlist",
+                    text = "Stream Any Music Link or Playlist",
                     color = palette.textPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Paste a YouTube / YouTube Music playlist, song, gojol, or Spotify link to listen directly as audio — no download needed.",
+                    text = "Paste a YouTube, YT Music, Spotify, Shadhin Music, or Apple Music link to listen directly as audio — no download needed.",
                     color = palette.textSecondary,
                     fontSize = 11.sp,
                     lineHeight = 15.sp
@@ -706,7 +706,7 @@ private fun LinkImportSubTab(
                     Box(modifier = Modifier.weight(1f)) {
                         if (state.linkInput.isEmpty()) {
                             Text(
-                                "https://youtube.com/playlist?list=... or video URL",
+                                "Paste YouTube, Spotify, Shadhin Music link...",
                                 color = palette.textMuted,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
@@ -775,7 +775,7 @@ private fun LinkImportSubTab(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    listOf("YouTube Playlist", "YT Music", "Song / Gojol Link", "Spotify / Apple").forEach { tag ->
+                    listOf("YouTube", "YT Music", "Spotify", "Shadhin Music", "Apple Music").forEach { tag ->
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
