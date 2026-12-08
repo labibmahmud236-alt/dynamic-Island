@@ -54,6 +54,26 @@ data class MusicShelf(
     val playlists: List<MusicPlaylistCard> = emptyList()
 )
 
+@Serializable
+data class SavedLinkPlaylist(
+    val id: String,
+    val title: String,
+    val sourceUrl: String,
+    val browseOrListId: String = "",
+    val thumbnailUrl: String = "",
+    val trackCount: Int = 0,
+    val savedAtMs: Long = System.currentTimeMillis()
+)
+
+data class MusicLinkImportResult(
+    val title: String,
+    val subtitle: String,
+    val sourceUrl: String,
+    val playlistId: String? = null,
+    val tracks: List<MusicTrack> = emptyList(),
+    val startVideoId: String? = null
+)
+
 data class LyricLine(
     val timeMs: Long,
     val text: String
@@ -82,6 +102,7 @@ data class PersistedMusicLibrary(
     val favorites: List<MusicTrack> = emptyList(),
     val recentlyPlayed: List<MusicTrack> = emptyList(),
     val searchHistory: List<String> = emptyList(),
+    val savedLinkPlaylists: List<SavedLinkPlaylist> = emptyList(),
     val qualityPref: MusicQualityPref = MusicQualityPref.AUTO_HIGH,
     val autoRadioEnabled: Boolean = true
 )
@@ -90,6 +111,7 @@ data class MusicCategoryPreset(
     val id: String,
     val label: String,
     val query: String,
+    val playlistQuery: String,
     val filter: MusicSearchFilter = MusicSearchFilter.SONGS
 )
 
@@ -114,6 +136,7 @@ data class MusicPlayerUiState(
     // Discover / Home
     val activeCategoryId: String = "trending",
     val quickTracks: List<MusicTrack> = emptyList(),
+    val categoryPlaylists: List<MusicPlaylistCard> = emptyList(),
     val homeShelves: List<MusicShelf> = emptyList(),
     val isLoadingHome: Boolean = false,
     val homeError: String? = null,
@@ -127,8 +150,15 @@ data class MusicPlayerUiState(
     val searchError: String? = null,
     // Opened playlist viewer
     val openedPlaylistTitle: String? = null,
+    val openedPlaylistBrowseId: String? = null,
     val openedPlaylistTracks: List<MusicTrack> = emptyList(),
     val isLoadingPlaylist: Boolean = false,
+    // Link / YouTube Playlist Import page
+    val linkInput: String = "",
+    val isImportingLink: Boolean = false,
+    val linkImportError: String? = null,
+    val importedLinkResult: MusicLinkImportResult? = null,
+    val savedLinkPlaylists: List<SavedLinkPlaylist> = emptyList(),
     // Library
     val favorites: List<MusicTrack> = emptyList(),
     val recentlyPlayed: List<MusicTrack> = emptyList(),
@@ -138,14 +168,66 @@ data class MusicPlayerUiState(
     val isLoadingLyrics: Boolean = false
 )
 
+object MusicUrlParser {
+    private val URL_REGEX = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val VIDEO_ID_PATTERNS = listOf(
+        Regex("""[?&]v=([A-Za-z0-9_-]{11})"""),
+        Regex("""youtu\.be/([A-Za-z0-9_-]{11})"""),
+        Regex("""youtube\.com/shorts/([A-Za-z0-9_-]{11})"""),
+        Regex("""youtube\.com/embed/([A-Za-z0-9_-]{11})"""),
+        Regex("""youtube\.com/live/([A-Za-z0-9_-]{11})""")
+    )
+    private val LIST_ID_REGEX = Regex("""[?&]list=([A-Za-z0-9_-]+)""")
+
+    fun extractFirstUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val found = URL_REGEX.find(trimmed)?.value
+        if (!found.isNullOrBlank()) return found
+        if (trimmed.contains("youtube.com", true) ||
+            trimmed.contains("youtu.be", true) ||
+            trimmed.contains("spotify.com", true) ||
+            trimmed.contains("music.apple.com", true)
+        ) {
+            return if (trimmed.startsWith("http", true)) trimmed else "https://$trimmed"
+        }
+        return trimmed
+    }
+
+    fun extractYoutubeVideoId(url: String): String? {
+        for (pattern in VIDEO_ID_PATTERNS) {
+            val match = pattern.find(url)
+            if (match != null) return match.groupValues[1]
+        }
+        return null
+    }
+
+    fun extractYoutubePlaylistId(url: String): String? =
+        LIST_ID_REGEX.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.length >= 6 }
+
+    fun isYoutubeUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return "youtube.com" in lower || "youtu.be" in lower
+    }
+
+    fun isSpotifyOrAppleMusicUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return "open.spotify.com" in lower || "spotify.link" in lower || "music.apple.com" in lower
+    }
+}
+
 object MusicFormatUtils {
     val defaultCategories: List<MusicCategoryPreset> = listOf(
-        MusicCategoryPreset("trending", "Trending", "trending bangla hindi english songs 2026", MusicSearchFilter.SONGS),
-        MusicCategoryPreset("bangla", "Bangla Songs", "popular bangla romantic song", MusicSearchFilter.SONGS),
-        MusicCategoryPreset("gojol", "Bangla Gojol", "bangla islamic gojol nasheed", MusicSearchFilter.ALL),
-        MusicCategoryPreset("hindi", "Hindi Hits", "arijit singh bollywood romantic songs", MusicSearchFilter.SONGS),
-        MusicCategoryPreset("english", "English Top", "top global pop hits spotify", MusicSearchFilter.SONGS),
-        MusicCategoryPreset("stories", "Golpo & Podcast", "bangla golpo kahini audio story", MusicSearchFilter.VIDEOS)
+        MusicCategoryPreset("trending", "Trending", "trending bangla hindi top songs 2026", "top bangla hindi trending hits playlist", MusicSearchFilter.ALL),
+        MusicCategoryPreset("bangla", "Bangla Songs", "popular bangla romantic songs hit", "bangla romantic hit songs playlist", MusicSearchFilter.ALL),
+        MusicCategoryPreset("gojol", "Bangla Gojol", "popular bangla islamic gojol kalarab", "bangla islamic gojol nasheed playlist", MusicSearchFilter.ALL),
+        MusicCategoryPreset("hindi", "Hindi Hits", "arijit singh atif aslam bollywood hits", "bollywood hindi top hits playlist", MusicSearchFilter.SONGS),
+        MusicCategoryPreset("urdu", "Urdu & Naat", "best urdu naat sharif hamd islamic", "urdu naat sharif islamic playlist", MusicSearchFilter.ALL),
+        MusicCategoryPreset("sufi", "Sufi & Ghazal", "sufi qawwali ghazal coke studio", "sufi qawwali ghazal playlist", MusicSearchFilter.ALL),
+        MusicCategoryPreset("romantic", "Romantic", "bangla hindi best romantic love songs", "bangla hindi romantic love playlist", MusicSearchFilter.SONGS),
+        MusicCategoryPreset("sad_lofi", "Sad & Lo-Fi", "bangla hindi sad lofi slow reverb songs", "bangla hindi sad lofi playlist", MusicSearchFilter.ALL),
+        MusicCategoryPreset("english", "Global Top", "top 50 global spotify apple music hits", "top 50 global spotify hits playlist", MusicSearchFilter.SONGS),
+        MusicCategoryPreset("stories", "Golpo & Story", "bangla golpo kahini audio story podcast", "bangla golpo audio story playlist", MusicSearchFilter.VIDEOS)
     )
 
     private val DURATION_REGEX = Regex("""^(?:(\d+):)?(\d{1,2}):(\d{2})$""")

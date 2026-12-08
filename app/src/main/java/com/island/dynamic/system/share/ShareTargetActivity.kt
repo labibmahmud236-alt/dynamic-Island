@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,6 +46,8 @@ import com.island.dynamic.tools.converter.ConversionManager
 import com.island.dynamic.tools.downloader.DownloaderUrlUtils
 import com.island.dynamic.tools.downloader.VideoDownloadManager
 import com.island.dynamic.tools.hub.ShelfManager
+import com.island.dynamic.tools.music.MusicUrlParser
+import com.island.dynamic.tools.music.OnlineMusicManager
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -57,6 +60,7 @@ class ShareTargetActivity : ComponentActivity() {
 
     @Inject lateinit var conversionManager: ConversionManager
     @Inject lateinit var downloadManager: VideoDownloadManager
+    @Inject lateinit var onlineMusicManager: OnlineMusicManager
     @Inject lateinit var shelfManager: ShelfManager
     @Inject lateinit var coordinator: IslandStateCoordinator
 
@@ -71,12 +75,21 @@ class ShareTargetActivity : ComponentActivity() {
             ?.let { DownloaderUrlUtils.extractFirstUrl(it) }
             ?.takeIf { DownloaderUrlUtils.isValidHttpUrl(it) }
         val platformLabel = sharedDownloadUrl?.let { DownloaderUrlUtils.detectPlatformLabel(it) }
+        val isPlayableMusicUrl = sharedDownloadUrl != null &&
+            (MusicUrlParser.isYoutubeUrl(sharedDownloadUrl) || MusicUrlParser.isSpotifyOrAppleMusicUrl(sharedDownloadUrl))
 
         setContent {
             ShareChooserSheet(
                 itemCount = uris.size.coerceAtLeast(1),
                 isText = uris.isEmpty(),
                 downloadPlatformLabel = platformLabel,
+                canStreamInIslandMusic = isPlayableMusicUrl,
+                onStreamMusic = {
+                    if (sharedDownloadUrl != null) {
+                        onlineMusicManager.setPrefillLinkUrl(sharedDownloadUrl)
+                    }
+                    openMainWithTool(HubToolId.MUSIC_STREAMER)
+                },
                 onDownloadMedia = {
                     if (sharedDownloadUrl != null) {
                         downloadManager.setPrefillUrl(sharedDownloadUrl)
@@ -151,6 +164,8 @@ private fun ShareChooserSheet(
     itemCount: Int,
     isText: Boolean,
     downloadPlatformLabel: String?,
+    canStreamInIslandMusic: Boolean,
+    onStreamMusic: () -> Unit,
     onDownloadMedia: () -> Unit,
     onConvert: () -> Unit,
     onAddToShelf: () -> Unit,
@@ -189,6 +204,14 @@ private fun ShareChooserSheet(
                 color = Color(0xFF9EA6AF),
                 fontSize = 13.sp
             )
+            if (canStreamInIslandMusic) {
+                ShareOptionRow(
+                    icon = Icons.Rounded.Headphones,
+                    title = "Play Audio in Island Music",
+                    subtitle = "Stream song or full playlist inside Dynamic Island (no download)",
+                    onClick = onStreamMusic
+                )
+            }
             if (downloadPlatformLabel != null) {
                 ShareOptionRow(
                     icon = Icons.Rounded.Download,

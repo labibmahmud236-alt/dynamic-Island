@@ -3,6 +3,8 @@ package com.island.dynamic.tools.music
 import android.content.Context
 import com.island.dynamic.tools.downloader.YoutubeDlEngineHolder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +19,11 @@ import java.util.concurrent.ConcurrentHashMap
 data class MusicSearchResult(
     val tracks: List<MusicTrack>,
     val playlists: List<MusicPlaylistCard>
+)
+
+data class PlaylistDetailsResult(
+    val title: String,
+    val tracks: List<MusicTrack>
 )
 
 /**
@@ -67,6 +74,22 @@ object YtMusicClient {
         "User-Agent" to WEB_USER_AGENT,
         "Origin" to "https://music.youtube.com",
         "Referer" to "https://music.youtube.com/",
+        "Accept-Language" to "en-US,en;q=0.9"
+    )
+
+    private fun youtubeWebContext(): JSONObject = JSONObject().put(
+        "client",
+        JSONObject()
+            .put("clientName", "WEB")
+            .put("clientVersion", "2.20260201.01.00")
+            .put("hl", "en")
+            .put("gl", countryCode())
+    )
+
+    private fun youtubeWebHeaders(): Map<String, String> = mapOf(
+        "User-Agent" to WEB_USER_AGENT,
+        "Origin" to "https://www.youtube.com",
+        "Referer" to "https://www.youtube.com/",
         "Accept-Language" to "en-US,en;q=0.9"
     )
 
@@ -132,6 +155,73 @@ object YtMusicClient {
             }
         }
 
+    /**
+     * Searches BOTH YouTube Music (studio songs, albums, curated playlists) AND full YouTube
+     * (all Bangla gozols, Urdu naat, indie covers, live audio, podcasts, stories) in parallel
+     * so users never hit a limited catalog.
+     */
+    suspend fun searchCombined(query: String, filter: MusicSearchFilter = MusicSearchFilter.ALL): Result<MusicSearchResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val q = query.trim()
+                if (q.isBlank()) return@runCatching MusicSearchResult(emptyList(), emptyList())
+                if (filter == MusicSearchFilter.PLAYLISTS) {
+                    return@runCatching search(q, MusicSearchFilter.PLAYLISTS).getOrThrow()
+                }
+                coroutineScope {
+                    val ytMusicDeferred = async { search(q, filter).getOrNull() }
+                    val ytSongsDeferred = async {
+                        if (filter == MusicSearchFilter.ALL) search(q, MusicSearchFilter.SONGS).getOrNull() else null
+                    }
+                    val ytPlaylistsDeferred = async {
+                        if (filter == MusicSearchFilter.ALL) search(q, MusicSearchFilter.PLAYLISTS).getOrNull() else null
+                    }
+                    val ytWebDeferred = async {
+                        if (filter == MusicSearchFilter.ALL || filter == MusicSearchFilter.VIDEOS) {
+                            searchYoutubeWeb(q).getOrNull()
+                        } else null
+                    }
+
+                    val primary = ytMusicDeferred.await()
+                    val songsExtra = ytSongsDeferred.await()
+                    val playlistsExtra = ytPlaylistsDeferred.await()
+                    val webExtra = ytWebDeferred.await()
+
+                    val mergedTracks = LinkedHashMap<String, MusicTrack>()
+                    songsExtra?.tracks?.forEach { mergedTracks.putIfAbsent(it.videoId, it) }
+                    primary?.tracks?.forEach { mergedTracks.putIfAbsent(it.videoId, it) }
+                    webExtra?.tracks?.forEach { mergedTracks.putIfAbsent(it.videoId, it) }
+
+                    val mergedPlaylists = LinkedHashMap<String, MusicPlaylistCard>()
+                    primary?.playlists?.forEach { mergedPlaylists.putIfAbsent(it.browseId, it) }
+                    playlistsExtra?.playlists?.forEach { mergedPlaylists.putIfAbsent(it.browseId, it) }
+                    webExtra?.playlists?.forEach { mergedPlaylists.putIfAbsent(it.browseId, it) }
+
+                    if (mergedTracks.isEmpty() && mergedPlaylists.isEmpty() && primary == null && webExtra == null) {
+                        throw IllegalStateException("Check internet connection")
+                    }
+                    MusicSearchResult(
+                        tracks = mergedTracks.values.toList(),
+                        playlists = mergedPlaylists.values.toList()
+                    )
+                }
+            }
+        }
+
+    suspend fun searchYoutubeWeb(query: String): Result<MusicSearchResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("context", youtubeWebContext())
+                .put("query", query.trim())
+            val raw = httpPostJson(
+                url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+                body = body.toString(),
+                headers = youtubeWebHeaders()
+            )
+            parseYoutubeWebSearchResponse(raw)
+        }
+    }
+
     suspend fun getHomeShelves(): Result<List<MusicShelf>> = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject()
@@ -146,23 +236,232 @@ object YtMusicClient {
         }
     }
 
-    suspend fun getPlaylistTracks(browseId: String): Result<List<MusicTrack>> = withContext(Dispatchers.IO) {
+    /**
+     * Loads curated multi-genre playlist shelves (Bangla, Islamic Gojol, Hindi/Bollywood,
+     * Urdu/Sufi/Global Charts + YouTube Music Home) in parallel so Discover always displays
+     * a massive, organized playlist library right on the front page.
+     */
+    suspend fun getCuratedDiscoverShelves(): Result<List<MusicShelf>> = withContext(Dispatchers.IO) {
         runCatching {
-            val normalizedId = if (browseId.startsWith("VL") || browseId.startsWith("MPRE") || browseId.startsWith("UC")) {
-                browseId
-            } else {
-                "VL$browseId"
-            }
-            val body = JSONObject()
-                .put("context", webRemixContext())
-                .put("browseId", normalizedId)
-            val raw = httpPostJson(
-                url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
-                body = body.toString(),
-                headers = webRemixHeaders()
+            val curatedQueries = listOf(
+                "Bangla Hit Playlists" to "bangla romantic songs hit playlist",
+                "Bangla Gojol & Islamic Playlists" to "bangla islamic gojol nasheed playlist",
+                "Hindi & Bollywood Playlists" to "arijit singh bollywood hindi songs playlist",
+                "Urdu Naat, Sufi & Global Charts" to "urdu naat sharif sufi top 50 global playlist"
             )
-            parseTracksRecursively(JSONObject(raw), defaultSource = "Playlist")
+            coroutineScope {
+                val shelfJobs = curatedQueries.map { (title, query) ->
+                    async {
+                        val res = search(query, MusicSearchFilter.PLAYLISTS).getOrNull()
+                        val pls = res?.playlists.orEmpty()
+                        if (pls.isNotEmpty()) MusicShelf(title = title, playlists = pls) else null
+                    }
+                }
+                val homeJob = async { getHomeShelves().getOrDefault(emptyList()) }
+
+                val out = ArrayList<MusicShelf>()
+                shelfJobs.forEach { job -> job.await()?.let { out.add(it) } }
+                homeJob.await().forEach { s ->
+                    if (s.playlists.isNotEmpty() || s.tracks.isNotEmpty()) out.add(s)
+                }
+                out
+            }
         }
+    }
+
+    suspend fun getPlaylistTracks(browseId: String): Result<List<MusicTrack>> =
+        getPlaylistDetails(browseId).map { it.tracks }
+
+    suspend fun getPlaylistDetails(browseIdOrListId: String, seedVideoId: String? = null): Result<PlaylistDetailsResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val rawId = browseIdOrListId.trim()
+                val bareListId = rawId.removePrefix("VL")
+
+                // YouTube Mix / Auto-Radio playlists (RD...) resolve cleanly via /youtubei/v1/next
+                if (bareListId.startsWith("RD") && !bareListId.startsWith("RDCLAK")) {
+                    val body = JSONObject()
+                        .put("context", webRemixContext())
+                        .put("playlistId", bareListId)
+                        .put("isAudioOnly", true)
+                    if (!seedVideoId.isNullOrBlank()) body.put("videoId", seedVideoId)
+                    val raw = httpPostJson(
+                        url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                        body = body.toString(),
+                        headers = webRemixHeaders()
+                    )
+                    val tracks = parseNextRadioResponse(raw)
+                    if (tracks.isNotEmpty()) {
+                        return@runCatching PlaylistDetailsResult(title = "YouTube Mix Playlist", tracks = tracks)
+                    }
+                }
+
+                val normalizedId = if (rawId.startsWith("VL") || rawId.startsWith("MPRE") || rawId.startsWith("UC")) {
+                    rawId
+                } else {
+                    "VL$rawId"
+                }
+
+                // Primary: YouTube Music browse
+                val ytMusicAttempt = runCatching {
+                    val body = JSONObject()
+                        .put("context", webRemixContext())
+                        .put("browseId", normalizedId)
+                    val raw = httpPostJson(
+                        url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                        body = body.toString(),
+                        headers = webRemixHeaders()
+                    )
+                    val root = JSONObject(raw)
+                    val title = parsePlaylistHeaderTitle(root)
+                    val tracks = parseTracksRecursively(root, defaultSource = "Playlist")
+                    PlaylistDetailsResult(title = title.ifBlank { "Playlist" }, tracks = tracks)
+                }.getOrNull()
+
+                if (ytMusicAttempt != null && ytMusicAttempt.tracks.isNotEmpty()) {
+                    return@runCatching ytMusicAttempt
+                }
+
+                // Fallback: Regular YouTube Web browse (covers non-music Gojol/Waz/Story playlists!)
+                val webBody = JSONObject()
+                    .put("context", youtubeWebContext())
+                    .put("browseId", normalizedId)
+                val webRaw = httpPostJson(
+                    url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    body = webBody.toString(),
+                    headers = youtubeWebHeaders()
+                )
+                val webRoot = JSONObject(webRaw)
+                val webTitle = parsePlaylistHeaderTitle(webRoot)
+                val webTracks = parseYoutubeWebPlaylistTracks(webRoot)
+                if (webTracks.isEmpty()) {
+                    throw IllegalStateException("No playable items found in this playlist")
+                }
+                PlaylistDetailsResult(title = webTitle.ifBlank { "YouTube Playlist" }, tracks = webTracks)
+            }
+        }
+
+    /**
+     * Resolves ANY pasted YouTube / YouTube Music playlist URL, single song/gojol URL,
+     * or Spotify/Apple Music URL into streamable audio tracks without downloading anything.
+     */
+    suspend fun resolveFromSharedLink(rawInput: String): Result<MusicLinkImportResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = MusicUrlParser.extractFirstUrl(rawInput)
+            if (cleanUrl.isBlank()) throw IllegalArgumentException("Paste a valid YouTube or Music link")
+
+            val listId = MusicUrlParser.extractYoutubePlaylistId(cleanUrl)
+            val videoId = MusicUrlParser.extractYoutubeVideoId(cleanUrl)
+
+            if (!listId.isNullOrBlank()) {
+                val details = getPlaylistDetails(listId, seedVideoId = videoId).getOrThrow()
+                return@runCatching MusicLinkImportResult(
+                    title = details.title,
+                    subtitle = "${details.tracks.size} audio tracks ready to stream",
+                    sourceUrl = cleanUrl,
+                    playlistId = listId,
+                    tracks = details.tracks,
+                    startVideoId = videoId
+                )
+            }
+
+            if (!videoId.isNullOrBlank()) {
+                // Load the single song/gojol AND its related Mix tracks via /next
+                val radioTracks = getRadioQueue(videoId).getOrDefault(emptyList())
+                val directTrack = radioTracks.firstOrNull { it.videoId == videoId }
+                    ?: fetchSingleVideoTrack(videoId).getOrNull()
+                    ?: MusicTrack(
+                        videoId = videoId,
+                        title = "YouTube Audio ($videoId)",
+                        artist = "YouTube",
+                        thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl("", videoId),
+                        sourceLabel = "Link"
+                    )
+                val combined = (listOf(directTrack) + radioTracks.filterNot { it.videoId == videoId }).distinctBy { it.videoId }
+                return@runCatching MusicLinkImportResult(
+                    title = directTrack.title,
+                    subtitle = if (combined.size > 1) "Loaded track + ${combined.size - 1} related tracks" else "Single audio track ready to stream",
+                    sourceUrl = cleanUrl,
+                    playlistId = null,
+                    tracks = combined,
+                    startVideoId = videoId
+                )
+            }
+
+            if (MusicUrlParser.isSpotifyOrAppleMusicUrl(cleanUrl)) {
+                val html = httpGet(cleanUrl, mapOf("User-Agent" to WEB_USER_AGENT))
+                val ogTitle = Regex("""<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                val ogDesc = Regex("""<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                val searchPhrase = listOf(ogTitle, ogDesc.substringBefore("·").substringBefore("•").trim())
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .replace("&amp;", "&")
+                    .replace("&#x27;", "'")
+                    .take(90)
+                if (searchPhrase.isBlank()) throw IllegalStateException("Could not read title from shared music link")
+                val found = searchCombined(searchPhrase, MusicSearchFilter.ALL).getOrThrow()
+                if (found.tracks.isEmpty()) throw IllegalStateException("No matching playable audio found for \"$searchPhrase\"")
+                return@runCatching MusicLinkImportResult(
+                    title = ogTitle.ifBlank { searchPhrase },
+                    subtitle = "Matched ${found.tracks.size} playable audio tracks",
+                    sourceUrl = cleanUrl,
+                    playlistId = null,
+                    tracks = found.tracks,
+                    startVideoId = found.tracks.first().videoId
+                )
+            }
+
+            throw IllegalArgumentException("Supported links: YouTube / YT Music playlists, songs, Shorts, Spotify & Apple Music")
+        }
+    }
+
+    private suspend fun fetchSingleVideoTrack(videoId: String): Result<MusicTrack> = runCatching {
+        val vd = getVisitorData()
+        val payload = JSONObject()
+            .put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "VISIONOS")
+                        .put("clientVersion", VISIONOS_104_VERSION)
+                        .put("deviceMake", "Apple")
+                        .put("deviceModel", "RealityDevice17,1")
+                        .put("osName", "visionOS")
+                        .put("osVersion", "26.6.0")
+                        .put("visitorData", vd)
+                        .put("hl", "en")
+                        .put("gl", "US")
+                )
+            )
+            .put("videoId", videoId)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+        val raw = httpPostJson(
+            url = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+            body = payload.toString(),
+            headers = mapOf(
+                "User-Agent" to VISIONOS_104_UA,
+                "X-YouTube-Client-Name" to "101",
+                "X-YouTube-Client-Version" to VISIONOS_104_VERSION,
+                "X-Goog-Visitor-Id" to vd
+            )
+        )
+        val details = JSONObject(raw).optJSONObject("videoDetails") ?: throw IllegalStateException("Missing videoDetails")
+        val title = details.optString("title").ifBlank { "YouTube Audio" }
+        val author = details.optString("author").ifBlank { "YouTube" }
+        val durMs = (details.optString("lengthSeconds").toLongOrNull() ?: 0L) * 1000L
+        MusicTrack(
+            videoId = videoId,
+            title = title,
+            artist = author,
+            durationText = if (durMs > 0L) MusicFormatUtils.formatMs(durMs) else "",
+            durationMs = durMs,
+            thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl("", videoId),
+            sourceLabel = "YouTube Link"
+        )
     }
 
     suspend fun getRadioQueue(videoId: String): Result<List<MusicTrack>> = withContext(Dispatchers.IO) {
@@ -664,6 +963,164 @@ object YtMusicClient {
         }
         walk(root)
         return out.values.toList()
+    }
+
+    internal fun parsePlaylistHeaderTitle(root: JSONObject): String {
+        var found = ""
+        fun walk(node: Any?) {
+            if (found.isNotBlank()) return
+            when (node) {
+                is JSONObject -> {
+                    for (headerKey in listOf("musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer", "playlistHeaderRenderer")) {
+                        node.optJSONObject(headerKey)?.let { hdr ->
+                            val titleObj = hdr.optJSONObject("title")
+                            val t = joinRuns(titleObj).ifBlank { titleObj?.optString("simpleText").orEmpty() }.trim()
+                            if (t.isNotBlank()) {
+                                found = t
+                                return
+                            }
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext() && found.isBlank()) {
+                        walk(node.opt(keys.next()))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        if (found.isNotBlank()) break
+                        walk(node.opt(i))
+                    }
+                }
+            }
+        }
+        walk(root)
+        return found
+    }
+
+    internal fun parseYoutubeWebSearchResponse(raw: String): MusicSearchResult {
+        val root = JSONObject(raw)
+        val tracks = LinkedHashMap<String, MusicTrack>()
+        val playlists = LinkedHashMap<String, MusicPlaylistCard>()
+
+        fun walk(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("videoRenderer")?.let { vr ->
+                        val vid = vr.optString("videoId").trim()
+                        if (vid.length == 11) {
+                            val titleObj = vr.optJSONObject("title")
+                            val title = joinRuns(titleObj).ifBlank { titleObj?.optString("simpleText").orEmpty() }.trim()
+                            val ownerObj = vr.optJSONObject("ownerText") ?: vr.optJSONObject("shortBylineText")
+                            val owner = joinRuns(ownerObj).ifBlank { ownerObj?.optString("simpleText").orEmpty() }.trim()
+                            val lenObj = vr.optJSONObject("lengthText")
+                            val durText = lenObj?.optString("simpleText").orEmpty().ifBlank { joinRuns(lenObj) }.trim()
+                            val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                            val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                                thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                            } else ""
+                            if (title.isNotBlank() && durText.isNotBlank()) {
+                                tracks.putIfAbsent(
+                                    vid,
+                                    MusicTrack(
+                                        videoId = vid,
+                                        title = title,
+                                        artist = owner.ifBlank { "YouTube" },
+                                        durationText = durText,
+                                        durationMs = MusicFormatUtils.parseDurationToMs(durText),
+                                        thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl(rawThumb, vid),
+                                        sourceLabel = "YouTube"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    node.optJSONObject("playlistRenderer")?.let { pr ->
+                        val pid = pr.optString("playlistId").trim()
+                        val titleObj = pr.optJSONObject("title")
+                        val title = titleObj?.optString("simpleText").orEmpty().ifBlank { joinRuns(titleObj) }.trim()
+                        val count = pr.optString("videoCount").trim()
+                        val thumbs = pr.optJSONArray("thumbnails")
+                            ?.optJSONObject(0)
+                            ?.optJSONArray("thumbnails")
+                        val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                        } else ""
+                        if (pid.isNotBlank() && title.isNotBlank()) {
+                            val bid = if (pid.startsWith("VL")) pid else "VL$pid"
+                            playlists.putIfAbsent(
+                                bid,
+                                MusicPlaylistCard(
+                                    browseId = bid,
+                                    title = title,
+                                    subtitle = if (count.isNotBlank()) "$count tracks • YouTube" else "YouTube Playlist",
+                                    thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl(rawThumb)
+                                )
+                            )
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k != "videoRenderer" && k != "playlistRenderer") walk(node.opt(k))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) walk(node.opt(i))
+                }
+            }
+        }
+        walk(root)
+        return MusicSearchResult(tracks = tracks.values.toList(), playlists = playlists.values.toList())
+    }
+
+    internal fun parseYoutubeWebPlaylistTracks(root: JSONObject): List<MusicTrack> {
+        val tracks = LinkedHashMap<String, MusicTrack>()
+        fun walk(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("playlistVideoRenderer")?.let { pvr ->
+                        val vid = pvr.optString("videoId").trim()
+                        if (vid.length == 11) {
+                            val titleObj = pvr.optJSONObject("title")
+                            val title = joinRuns(titleObj).ifBlank { titleObj?.optString("simpleText").orEmpty() }.trim()
+                            val ownerObj = pvr.optJSONObject("shortBylineText")
+                            val owner = joinRuns(ownerObj).ifBlank { ownerObj?.optString("simpleText").orEmpty() }.trim()
+                            val lenObj = pvr.optJSONObject("lengthText")
+                            val durText = lenObj?.optString("simpleText").orEmpty().ifBlank { joinRuns(lenObj) }.trim()
+                            val thumbs = pvr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                            val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                                thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                            } else ""
+                            if (title.isNotBlank()) {
+                                tracks.putIfAbsent(
+                                    vid,
+                                    MusicTrack(
+                                        videoId = vid,
+                                        title = title,
+                                        artist = owner.ifBlank { "YouTube" },
+                                        durationText = durText,
+                                        durationMs = MusicFormatUtils.parseDurationToMs(durText),
+                                        thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl(rawThumb, vid),
+                                        sourceLabel = "Playlist"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k != "playlistVideoRenderer") walk(node.opt(k))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) walk(node.opt(i))
+                }
+            }
+        }
+        walk(root)
+        return tracks.values.toList()
     }
 
     internal fun parseNextRadioResponse(raw: String): List<MusicTrack> {

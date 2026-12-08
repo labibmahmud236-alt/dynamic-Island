@@ -1,5 +1,6 @@
 package com.island.dynamic.ui.hub.tools
 
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,7 +32,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -190,12 +194,22 @@ fun OnlineMusicTab(
     val palette = LocalCrestPalette.current
     val musicManager = remember(context) { getOnlineMusicManager(context) }
     val state by musicManager.state.collectAsState()
+    val prefillLinkUrl by musicManager.prefillLinkUrl.collectAsState()
 
-    // 0 = Discover, 1 = Search, 2 = Player, 3 = Library
+    // 0 = Discover, 1 = Search, 2 = Link, 3 = Player, 4 = Library
     var subTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         musicManager.ensureDiscoverLoaded()
+    }
+
+    LaunchedEffect(prefillLinkUrl) {
+        val pending = prefillLinkUrl
+        if (!pending.isNullOrBlank()) {
+            subTab = 2
+            musicManager.consumePrefillLinkUrl()
+            musicManager.importLinkUrl(pending, autoPlay = true)
+        }
     }
 
     val headerSubtitle = when {
@@ -203,7 +217,7 @@ fun OnlineMusicTab(
         state.isBuffering -> "Buffering..."
         state.isPlaying && state.streamInfoLabel.isNotBlank() -> state.streamInfoLabel
         state.currentTrack != null -> state.currentTrack!!.title
-        else -> "Stream songs, gojol, podcasts & stories"
+        else -> "Stream Bangla, Hindi, Urdu, Gojol & Playlists"
     }
 
     Column(
@@ -218,7 +232,8 @@ fun OnlineMusicTab(
                 when (subTab) {
                     0 -> musicManager.refreshDiscover()
                     1 -> if (state.searchQuery.isNotBlank()) musicManager.performSearch()
-                    2 -> state.currentTrack?.let { musicManager.playTrack(it, state.queue) }
+                    2 -> if (state.linkInput.isNotBlank()) musicManager.importLinkUrl()
+                    3 -> state.currentTrack?.let { musicManager.playTrack(it, state.queue) }
                     else -> musicManager.ensureDiscoverLoaded()
                 }
             },
@@ -236,7 +251,7 @@ fun OnlineMusicTab(
             }
         )
 
-        // 4-tab Crest segmented switcher
+        // 5-tab Crest segmented switcher: Discover | Search | Link | Player | Library
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -244,13 +259,14 @@ fun OnlineMusicTab(
                 .background(palette.card)
                 .border(1.dp, palette.border.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             listOf(
-                Triple("Discover", Icons.Rounded.Explore, 0),
+                Triple("Home", Icons.Rounded.Explore, 0),
                 Triple("Search", Icons.Rounded.Search, 1),
-                Triple(if (state.isPlaying) "Playing" else "Player", Icons.Rounded.GraphicEq, 2),
-                Triple("Library", Icons.Rounded.LibraryMusic, 3)
+                Triple("Link", Icons.Rounded.Link, 2),
+                Triple(if (state.isPlaying) "Play" else "Player", Icons.Rounded.GraphicEq, 3),
+                Triple("Library", Icons.Rounded.LibraryMusic, 4)
             ).forEach { (label, icon, idx) ->
                 val active = subTab == idx
                 Row(
@@ -259,7 +275,7 @@ fun OnlineMusicTab(
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (active) palette.activePillBg else Color.Transparent)
                         .clickable { subTab = idx }
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                        .padding(vertical = 6.dp, horizontal = 2.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -268,16 +284,16 @@ fun OnlineMusicTab(
                         contentDescription = label,
                         tint = when {
                             active -> palette.activePillFg
-                            idx == 2 && state.isPlaying -> palette.toggleGreen
+                            idx == 3 && state.isPlaying -> palette.toggleGreen
                             else -> palette.textSecondary
                         },
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                     Text(
                         text = label,
                         color = if (active) palette.activePillFg else palette.textSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -323,7 +339,20 @@ fun OnlineMusicTab(
                     }
                 )
 
-                2 -> FullPlayerSubTab(
+                2 -> LinkImportSubTab(
+                    state = state,
+                    manager = musicManager,
+                    onPlayTrack = { track, list ->
+                        musicManager.playTrack(track, list)
+                    },
+                    onDownloadTrack = { track ->
+                        musicManager.downloadTrackAsMp3(track)
+                        Toast.makeText(context, "Downloading MP3: ${track.title}", Toast.LENGTH_SHORT).show()
+                        onNavigateTool(HubToolId.VIDEO_DOWNLOADER)
+                    }
+                )
+
+                3 -> FullPlayerSubTab(
                     state = state,
                     manager = musicManager,
                     onJumpToSearch = { subTab = 1 },
@@ -349,13 +378,13 @@ fun OnlineMusicTab(
             }
         }
 
-        // Persistent Mini-Player bar when browsing Discover / Search / Library
+        // Persistent Mini-Player bar when browsing Home / Search / Link / Library
         val activeTrack = state.currentTrack
-        if (activeTrack != null && subTab != 2) {
+        if (activeTrack != null && subTab != 3) {
             MiniPlayerBar(
                 track = activeTrack,
                 state = state,
-                onOpenPlayer = { subTab = 2 },
+                onOpenPlayer = { subTab = 3 },
                 onPlayPause = { musicManager.togglePlayPause() },
                 onNext = { musicManager.skipNext() },
                 onClose = { musicManager.stopAndDismiss() }
@@ -371,7 +400,10 @@ private fun DiscoverSubTab(
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit
 ) {
+    val context = LocalContext.current
     val palette = LocalCrestPalette.current
+    var showAllQuickTracks by remember(state.activeCategoryId) { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -381,52 +413,76 @@ private fun DiscoverSubTab(
         // Opened Playlist view
         if (state.openedPlaylistTitle != null) {
             CrestCard(padding = PaddingValues(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconButton(
-                        onClick = { manager.closeOpenedPlaylist() },
-                        modifier = Modifier.size(30.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            state.openedPlaylistTitle,
-                            color = palette.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (state.isLoadingPlaylist) "Loading playlist..." else "${state.openedPlaylistTracks.size} tracks",
-                            color = palette.textSecondary,
-                            fontSize = 10.5.sp
-                        )
+                        IconButton(
+                            onClick = { manager.closeOpenedPlaylist() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                state.openedPlaylistTitle,
+                                color = palette.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (state.isLoadingPlaylist) "Loading playlist..." else "${state.openedPlaylistTracks.size} tracks ready to stream",
+                                color = palette.textSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
                     }
                     if (state.openedPlaylistTracks.isNotEmpty()) {
-                        CrestPrimaryButton(
-                            text = "Play All",
-                            onClick = { onPlayTrack(state.openedPlaylistTracks.first(), state.openedPlaylistTracks) }
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CrestPrimaryButton(
+                                text = "Play All",
+                                onClick = { onPlayTrack(state.openedPlaylistTracks.first(), state.openedPlaylistTracks) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CrestChip(
+                                label = "Shuffle",
+                                selected = false,
+                                leadingIcon = Icons.Rounded.Shuffle,
+                                onClick = { manager.playShuffled(state.openedPlaylistTracks) }
+                            )
+                            CrestChip(
+                                label = "Save",
+                                selected = false,
+                                leadingIcon = Icons.Rounded.BookmarkAdd,
+                                onClick = {
+                                    manager.saveOpenedPlaylist()
+                                    Toast.makeText(context, "Saved to Link Playlists", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
                     }
                 }
             }
 
             if (state.isLoadingPlaylist) {
-                LoadingPlaceholderCard("Loading playlist tracks...")
+                LoadingPlaceholderCard("Loading all playlist tracks...")
             } else if (state.openedPlaylistTracks.isEmpty()) {
                 EmptyPlaceholderCard("No playable tracks found in this playlist.")
             } else {
-                state.openedPlaylistTracks.take(40).forEach { track ->
+                state.openedPlaylistTracks.forEach { track ->
                     MusicTrackRow(
                         track = track,
                         isCurrent = state.currentTrack?.videoId == track.videoId,
@@ -442,7 +498,7 @@ private fun DiscoverSubTab(
             return@Column
         }
 
-        // Quick Category Pills (Trending, Bangla Songs, Bangla Gojol, Hindi, English, Stories/Podcast)
+        // 10 Rich Category Pills (Trending, Bangla, Gojol, Hindi, Urdu/Naat, Sufi, Romantic, Sad/Lo-Fi, Global, Stories)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -459,7 +515,7 @@ private fun DiscoverSubTab(
         }
 
         if (state.isLoadingHome && state.quickTracks.isEmpty()) {
-            LoadingPlaceholderCard("Loading online songs & playlists...")
+            LoadingPlaceholderCard("Loading Bangla, Hindi, Urdu, Gojol & playlists...")
         } else if (state.homeError != null && state.quickTracks.isEmpty() && state.homeShelves.isEmpty()) {
             CrestCard {
                 Column(
@@ -473,34 +529,47 @@ private fun DiscoverSubTab(
             }
         }
 
-        // Category Quick Tracks
+        // Category Serial Tracks List (top 12 visible + expandable to ALL 35-50+ tracks)
+        val activeLabel = MusicFormatUtils.defaultCategories
+            .firstOrNull { it.id == state.activeCategoryId }?.label ?: "Top Picks"
         if (state.quickTracks.isNotEmpty()) {
-            val activeLabel = MusicFormatUtils.defaultCategories
-                .firstOrNull { it.id == state.activeCategoryId }?.label ?: "Top Picks"
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = activeLabel,
+                    text = "$activeLabel (${state.quickTracks.size})",
                     color = palette.textPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "Play All",
-                    color = palette.activePillBg,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onPlayTrack(state.quickTracks.first(), state.quickTracks) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Shuffle",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { manager.playShuffled(state.quickTracks) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                    Text(
+                        text = "Play All",
+                        color = palette.activePillBg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onPlayTrack(state.quickTracks.first(), state.quickTracks) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
 
-            state.quickTracks.take(15).forEach { track ->
+            val visibleTracks = if (showAllQuickTracks) state.quickTracks else state.quickTracks.take(12)
+            visibleTracks.forEach { track ->
                 MusicTrackRow(
                     track = track,
                     isCurrent = state.currentTrack?.videoId == track.videoId,
@@ -512,9 +581,53 @@ private fun DiscoverSubTab(
                     onDownload = { onDownloadTrack(track) }
                 )
             }
+
+            if (state.quickTracks.size > 12) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.card)
+                        .border(1.dp, palette.border.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .clickable { showAllQuickTracks = !showAllQuickTracks }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (showAllQuickTracks) "Show Less" else "Show All ${state.quickTracks.size} $activeLabel Tracks",
+                        color = palette.activePillBg,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
 
-        // Featured YouTube Music Home Playlists Carousels
+        // Category-specific Playlists right below the serial tracks!
+        if (state.categoryPlaylists.isNotEmpty()) {
+            Text(
+                text = "$activeLabel Playlists (${state.categoryPlaylists.size})",
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.categoryPlaylists.take(20).forEach { pl ->
+                    PlaylistCarouselCard(
+                        playlist = pl,
+                        onClick = { manager.openPlaylist(pl) }
+                    )
+                }
+            }
+        }
+
+        // Curated Multi-Genre Playlist Shelves (Bangla, Gojol, Hindi/Bollywood, Urdu/Naat/Sufi/Global + YT Music Home)
         state.homeShelves.forEach { shelf ->
             if (shelf.playlists.isNotEmpty()) {
                 Text(
@@ -522,7 +635,7 @@ private fun DiscoverSubTab(
                     color = palette.textPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier.padding(top = 6.dp)
                 )
                 Row(
                     modifier = Modifier
@@ -530,11 +643,279 @@ private fun DiscoverSubTab(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    shelf.playlists.take(10).forEach { pl ->
+                    shelf.playlists.take(20).forEach { pl ->
                         PlaylistCarouselCard(
                             playlist = pl,
                             onClick = { manager.openPlaylist(pl) }
                         )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkImportSubTab(
+    state: MusicPlayerUiState,
+    manager: OnlineMusicManager,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit
+) {
+    val context = LocalContext.current
+    val palette = LocalCrestPalette.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        CrestCard(padding = PaddingValues(11.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Stream Any YouTube Link or Playlist",
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Paste a YouTube / YouTube Music playlist, song, gojol, or Spotify link to listen directly as audio — no download needed.",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+
+                // URL Input + Clear
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.cardElevated)
+                        .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (state.linkInput.isEmpty()) {
+                            Text(
+                                "https://youtube.com/playlist?list=... or video URL",
+                                color = palette.textMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = state.linkInput,
+                            onValueChange = { manager.updateLinkInput(it) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(palette.activePillBg),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { manager.importLinkUrl(autoPlay = false) }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (state.linkInput.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear",
+                            tint = palette.textMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { manager.updateLinkInput("") }
+                        )
+                    }
+                }
+
+                // Action buttons: Paste | Load Audio | Play Now
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CrestChip(
+                        label = "Paste",
+                        selected = false,
+                        leadingIcon = Icons.Rounded.ContentPaste,
+                        onClick = {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                            if (clip.isNotBlank()) {
+                                manager.updateLinkInput(clip)
+                            } else {
+                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                    CrestPrimaryButton(
+                        text = if (state.isImportingLink) "Loading..." else "Load Audio",
+                        enabled = state.linkInput.isNotBlank() && !state.isImportingLink,
+                        onClick = { manager.importLinkUrl(autoPlay = false) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    CrestChip(
+                        label = "Play",
+                        selected = true,
+                        enabled = state.linkInput.isNotBlank() && !state.isImportingLink,
+                        leadingIcon = Icons.Rounded.PlayArrow,
+                        onClick = { manager.importLinkUrl(autoPlay = true) }
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf("YouTube Playlist", "YT Music", "Song / Gojol Link", "Spotify / Apple").forEach { tag ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.cardElevated)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(tag, color = palette.textMuted, fontSize = 9.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.isImportingLink) {
+            LoadingPlaceholderCard("Extracting audio tracks from link...")
+        }
+
+        state.linkImportError?.let { err ->
+            CrestCard {
+                Text(err, color = palette.accentRed, fontSize = 11.5.sp)
+            }
+        }
+
+        // Loaded Link / Playlist Results
+        val imported = state.importedLinkResult
+        if (imported != null) {
+            CrestCard(padding = PaddingValues(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column {
+                        Text(
+                            text = imported.title,
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = imported.subtitle,
+                            color = palette.toggleGreen,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (imported.tracks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CrestPrimaryButton(
+                                text = "Play All",
+                                onClick = {
+                                    val start = imported.startVideoId?.let { id ->
+                                        imported.tracks.firstOrNull { it.videoId == id }
+                                    } ?: imported.tracks.first()
+                                    onPlayTrack(start, imported.tracks)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CrestChip(
+                                label = "Shuffle",
+                                selected = false,
+                                leadingIcon = Icons.Rounded.Shuffle,
+                                onClick = { manager.playShuffled(imported.tracks) }
+                            )
+                            CrestChip(
+                                label = "Save",
+                                selected = false,
+                                leadingIcon = Icons.Rounded.BookmarkAdd,
+                                onClick = {
+                                    manager.saveImportedPlaylist()
+                                    Toast.makeText(context, "Saved playlist!", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            imported.tracks.forEach { track ->
+                MusicTrackRow(
+                    track = track,
+                    isCurrent = state.currentTrack?.videoId == track.videoId,
+                    isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
+                    isFavorite = manager.isFavorite(track.videoId),
+                    onClick = { onPlayTrack(track, imported.tracks) },
+                    onToggleFavorite = { manager.toggleFavorite(track) },
+                    onAddQueue = { manager.addToQueueNext(track) },
+                    onDownload = { onDownloadTrack(track) }
+                )
+            }
+        }
+
+        // Saved YouTube / Link Playlists section
+        if (state.savedLinkPlaylists.isNotEmpty()) {
+            Text(
+                text = "Saved Playlists (${state.savedLinkPlaylists.size})",
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            state.savedLinkPlaylists.forEach { saved ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.card)
+                        .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .clickable { manager.openSavedPlaylist(saved, autoPlay = false) }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TrackThumbnail(url = saved.thumbnailUrl, size = 42.dp, cornerRadius = 9.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = saved.title,
+                            color = palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (saved.trackCount > 0) "${saved.trackCount} tracks • Tap to load" else "Tap to stream playlist",
+                            color = palette.textSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = { manager.openSavedPlaylist(saved, autoPlay = true) },
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = palette.activePillBg, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = { manager.removeSavedPlaylist(saved.id) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = palette.textMuted, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -698,12 +1079,14 @@ private fun SearchSubTab(
                 listOf(
                     "Bangla Gojol",
                     "Bangla Romantic Song",
+                    "Kalarab Islamic Gojol",
                     "Arijit Singh",
+                    "Urdu Naat Sharif",
+                    "Atif Aslam Sufi",
                     "Shadhin Bangla Hits",
-                    "Islamic Nasheed",
                     "Bangla Golpo Story",
-                    "Top English Hits",
-                    "Lo-Fi Chill"
+                    "90s Hindi Classics",
+                    "Top Global Hits"
                 ).forEach { q ->
                     CrestChip(
                         label = q,
@@ -715,7 +1098,7 @@ private fun SearchSubTab(
         }
 
         if (state.isSearching) {
-            LoadingPlaceholderCard("Searching music catalog...")
+            LoadingPlaceholderCard("Searching YouTube Music & YouTube catalog...")
         }
 
         state.searchError?.let { err ->
@@ -724,7 +1107,7 @@ private fun SearchSubTab(
             }
         }
 
-        // Search Tracks
+        // Search Tracks (full merged YouTube Music + YouTube results)
         if (state.searchTracks.isNotEmpty()) {
             Text(
                 "Tracks (${state.searchTracks.size})",
@@ -732,7 +1115,7 @@ private fun SearchSubTab(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
-            state.searchTracks.take(25).forEach { track ->
+            state.searchTracks.forEach { track ->
                 MusicTrackRow(
                     track = track,
                     isCurrent = state.currentTrack?.videoId == track.videoId,

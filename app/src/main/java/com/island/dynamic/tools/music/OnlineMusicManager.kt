@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,6 +73,9 @@ class OnlineMusicManager @Inject constructor(
     private val _state = MutableStateFlow(MusicPlayerUiState())
     val state: StateFlow<MusicPlayerUiState> = _state.asStateFlow()
 
+    private val _prefillLinkUrl = MutableStateFlow<String?>(null)
+    val prefillLinkUrl: StateFlow<String?> = _prefillLinkUrl.asStateFlow()
+
     @Volatile
     private var playbackHost: MusicPlaybackHost? = null
 
@@ -81,8 +85,18 @@ class OnlineMusicManager @Inject constructor(
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
     private var homeJob: Job? = null
+    private var linkJob: Job? = null
     private var radioJob: Job? = null
     private var lyricsJob: Job? = null
+
+    fun setPrefillLinkUrl(url: String) {
+        val clean = MusicUrlParser.extractFirstUrl(url)
+        if (clean.isNotBlank()) _prefillLinkUrl.value = clean
+    }
+
+    fun consumePrefillLinkUrl() {
+        _prefillLinkUrl.value = null
+    }
 
     private var cachedArtVideoId: String = ""
     private var cachedArtBytes: ByteArray? = null
@@ -128,19 +142,27 @@ class OnlineMusicManager @Inject constructor(
                 isLoadingHome = true,
                 homeError = null,
                 openedPlaylistTitle = null,
+                openedPlaylistBrowseId = null,
                 openedPlaylistTracks = emptyList()
             )
         }
         homeJob?.cancel()
         homeJob = scope.launch {
-            val quickRes = YtMusicClient.search(preset.query, preset.filter)
-            val shelvesRes = if (alsoRefreshShelves || _state.value.homeShelves.isEmpty()) {
-                YtMusicClient.getHomeShelves()
+            val tracksJob = async { YtMusicClient.searchCombined(preset.query, preset.filter) }
+            val catPlJob = async { YtMusicClient.search(preset.playlistQuery, MusicSearchFilter.PLAYLISTS) }
+            val shelvesJob = if (alsoRefreshShelves || _state.value.homeShelves.isEmpty()) {
+                async { YtMusicClient.getCuratedDiscoverShelves() }
             } else null
 
+            val quickRes = tracksJob.await()
+            val catPlRes = catPlJob.await()
+            val shelvesRes = shelvesJob?.await()
+
             val tracks = quickRes.getOrNull()?.tracks.orEmpty()
+            val catPlaylists = (catPlRes.getOrNull()?.playlists.orEmpty() + quickRes.getOrNull()?.playlists.orEmpty())
+                .distinctBy { it.browseId }
             val shelves = shelvesRes?.getOrNull() ?: _state.value.homeShelves
-            val err = if (tracks.isEmpty() && shelves.isEmpty()) {
+            val err = if (tracks.isEmpty() && catPlaylists.isEmpty() && shelves.isEmpty()) {
                 quickRes.exceptionOrNull()?.message ?: shelvesRes?.exceptionOrNull()?.message
                     ?: "Check internet connection and tap refresh"
             } else null
@@ -148,6 +170,7 @@ class OnlineMusicManager @Inject constructor(
             _state.update {
                 it.copy(
                     quickTracks = if (tracks.isNotEmpty()) tracks else it.quickTracks,
+                    categoryPlaylists = catPlaylists,
                     homeShelves = shelves,
                     isLoadingHome = false,
                     homeError = err
@@ -160,29 +183,142 @@ class OnlineMusicManager @Inject constructor(
         _state.update {
             it.copy(
                 openedPlaylistTitle = playlist.title,
+                openedPlaylistBrowseId = playlist.browseId,
                 openedPlaylistTracks = emptyList(),
                 isLoadingPlaylist = true
             )
         }
         scope.launch {
-            val res = YtMusicClient.getPlaylistTracks(playlist.browseId)
-            _state.update {
-                it.copy(
-                    openedPlaylistTracks = res.getOrDefault(emptyList()),
-                    isLoadingPlaylist = false
-                )
+            val res = YtMusicClient.getPlaylistDetails(playlist.browseId)
+            res.onSuccess { details ->
+                _state.update {
+                    it.copy(
+                        openedPlaylistTitle = details.title.ifBlank { playlist.title },
+                        openedPlaylistTracks = details.tracks,
+                        isLoadingPlaylist = false
+                    )
+                }
+            }.onFailure {
+                _state.update { it.copy(isLoadingPlaylist = false) }
             }
         }
+    }
+
+    fun saveOpenedPlaylist() {
+        val st = _state.value
+        val title = st.openedPlaylistTitle ?: return
+        val browseId = st.openedPlaylistBrowseId ?: return
+        val listId = browseId.removePrefix("VL")
+        val url = "https://music.youtube.com/playlist?list=$listId"
+        val thumb = st.openedPlaylistTracks.firstOrNull()?.thumbnailUrl.orEmpty()
+        upsertSavedPlaylist(
+            SavedLinkPlaylist(
+                id = browseId,
+                title = title,
+                sourceUrl = url,
+                browseOrListId = browseId,
+                thumbnailUrl = thumb,
+                trackCount = st.openedPlaylistTracks.size
+            )
+        )
     }
 
     fun closeOpenedPlaylist() {
         _state.update {
             it.copy(
                 openedPlaylistTitle = null,
+                openedPlaylistBrowseId = null,
                 openedPlaylistTracks = emptyList(),
                 isLoadingPlaylist = false
             )
         }
+    }
+
+    fun updateLinkInput(input: String) {
+        _state.update { it.copy(linkInput = input, linkImportError = null) }
+    }
+
+    fun importLinkUrl(rawUrl: String = _state.value.linkInput, autoPlay: Boolean = false) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            _state.update { it.copy(linkImportError = "Paste a YouTube playlist, song, gojol, or music link first") }
+            return
+        }
+        linkJob?.cancel()
+        _state.update {
+            it.copy(
+                linkInput = trimmed,
+                isImportingLink = true,
+                linkImportError = null
+            )
+        }
+        linkJob = scope.launch {
+            val res = YtMusicClient.resolveFromSharedLink(trimmed)
+            res.onSuccess { imported ->
+                _state.update {
+                    it.copy(
+                        isImportingLink = false,
+                        importedLinkResult = imported,
+                        linkImportError = null
+                    )
+                }
+                if (autoPlay && imported.tracks.isNotEmpty()) {
+                    val startTrack = imported.startVideoId?.let { sid ->
+                        imported.tracks.firstOrNull { it.videoId == sid }
+                    } ?: imported.tracks.first()
+                    playTrack(startTrack, imported.tracks)
+                }
+            }.onFailure { err ->
+                crashLogger.logError("OnlineMusic", "Link import failed: ${err.message}", err)
+                _state.update {
+                    it.copy(
+                        isImportingLink = false,
+                        linkImportError = err.message ?: "Could not load audio from this link"
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveImportedPlaylist() {
+        val imported = _state.value.importedLinkResult ?: return
+        val id = imported.playlistId ?: imported.startVideoId ?: imported.sourceUrl.hashCode().toString()
+        upsertSavedPlaylist(
+            SavedLinkPlaylist(
+                id = id,
+                title = imported.title,
+                sourceUrl = imported.sourceUrl,
+                browseOrListId = imported.playlistId.orEmpty(),
+                thumbnailUrl = imported.tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
+                trackCount = imported.tracks.size
+            )
+        )
+    }
+
+    fun openSavedPlaylist(saved: SavedLinkPlaylist, autoPlay: Boolean = false) {
+        importLinkUrl(saved.sourceUrl, autoPlay = autoPlay)
+    }
+
+    fun removeSavedPlaylist(id: String) {
+        _state.update { st ->
+            st.copy(savedLinkPlaylists = st.savedLinkPlaylists.filterNot { it.id == id })
+        }
+        persistLibraryAsync()
+    }
+
+    private fun upsertSavedPlaylist(entry: SavedLinkPlaylist) {
+        _state.update { st ->
+            val updated = listOf(entry) + st.savedLinkPlaylists.filterNot { it.id == entry.id || it.sourceUrl == entry.sourceUrl }.take(49)
+            st.copy(savedLinkPlaylists = updated)
+        }
+        persistLibraryAsync()
+    }
+
+    fun playShuffled(tracks: List<MusicTrack>) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        _state.update { it.copy(shuffleEnabled = true) }
+        playTrack(shuffled.first(), shuffled)
     }
 
     fun updateSearchQuery(query: String) {
@@ -226,7 +362,7 @@ class OnlineMusicManager @Inject constructor(
             )
         }
         searchJob = scope.launch {
-            val res = YtMusicClient.search(q, filter)
+            val res = YtMusicClient.searchCombined(q, filter)
             res.onSuccess { data ->
                 _state.update {
                     it.copy(
@@ -703,6 +839,7 @@ class OnlineMusicManager @Inject constructor(
                     favorites = saved.favorites,
                     recentlyPlayed = saved.recentlyPlayed,
                     searchHistory = saved.searchHistory,
+                    savedLinkPlaylists = saved.savedLinkPlaylists,
                     qualityPref = saved.qualityPref,
                     autoRadioEnabled = saved.autoRadioEnabled
                 )
@@ -716,6 +853,7 @@ class OnlineMusicManager @Inject constructor(
             favorites = snap.favorites,
             recentlyPlayed = snap.recentlyPlayed,
             searchHistory = snap.searchHistory,
+            savedLinkPlaylists = snap.savedLinkPlaylists,
             qualityPref = snap.qualityPref,
             autoRadioEnabled = snap.autoRadioEnabled
         )

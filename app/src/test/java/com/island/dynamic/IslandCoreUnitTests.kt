@@ -21,6 +21,7 @@ import com.island.dynamic.tools.music.ChunkedRangeHttpDataSource
 import com.island.dynamic.tools.music.MusicFormatUtils
 import com.island.dynamic.tools.music.MusicQualityPref
 import com.island.dynamic.tools.music.MusicSearchFilter
+import com.island.dynamic.tools.music.MusicUrlParser
 import com.island.dynamic.tools.music.YtMusicClient
 import com.island.dynamic.ui.hub.resolveCrestPalette
 import kotlinx.serialization.encodeToString
@@ -395,5 +396,50 @@ class IslandCoreUnitTests {
 
         val highest = AppUpdateManager.selectHighestRelease(listOfNotNull(parsedApi, parsedWeb, parsedManifest))
         assertEquals("1.3.0", highest?.versionName)
+    }
+
+    @Test
+    fun `music url parser and youtube web parsers extract playlists single videos and headers`() {
+        val plUrl = "Check out this gojol playlist https://youtube.com/playlist?list=PL0LcMeEuj9ffUHXnQcf88NspyU186A1b3&si=xyz"
+        val extractedPl = MusicUrlParser.extractFirstUrl(plUrl)
+        assertEquals("PL0LcMeEuj9ffUHXnQcf88NspyU186A1b3", MusicUrlParser.extractYoutubePlaylistId(extractedPl))
+        assertTrue(MusicUrlParser.isYoutubeUrl(extractedPl))
+
+        val watchWithList = "https://music.youtube.com/watch?v=2jOUFfFCEyk&list=RDAMVM2jOUFfFCEyk"
+        assertEquals("2jOUFfFCEyk", MusicUrlParser.extractYoutubeVideoId(watchWithList))
+        assertEquals("RDAMVM2jOUFfFCEyk", MusicUrlParser.extractYoutubePlaylistId(watchWithList))
+
+        assertEquals("QRvb8e9P0Ck", MusicUrlParser.extractYoutubeVideoId("https://youtu.be/QRvb8e9P0Ck?t=12"))
+        assertEquals("abcDEF12345", MusicUrlParser.extractYoutubeVideoId("https://youtube.com/shorts/abcDEF12345"))
+        assertTrue(MusicUrlParser.isSpotifyOrAppleMusicUrl("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"))
+
+        val webSearchJson = """
+            {
+              "contents": {
+                "videoRenderer": {
+                  "videoId": "aIT9RO7xhZk",
+                  "title": { "runs": [ { "text": "Popular Bangla Gojol Collection" } ] },
+                  "ownerText": { "runs": [ { "text": "Tune Hut" } ] },
+                  "lengthText": { "simpleText": "1:39:55" },
+                  "thumbnail": { "thumbnails": [ { "url": "https://i.ytimg.com/vi/aIT9RO7xhZk/hqdefault.jpg" } ] }
+                },
+                "playlistRenderer": {
+                  "playlistId": "PL0LcMeEuj9ffUHXnQcf88NspyU186A1b3",
+                  "title": { "simpleText": "Top Gojol Playlist" },
+                  "videoCount": "25"
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedWeb = YtMusicClient.parseYoutubeWebSearchResponse(webSearchJson)
+        assertEquals(1, parsedWeb.tracks.size)
+        assertEquals("aIT9RO7xhZk", parsedWeb.tracks[0].videoId)
+        assertEquals("Tune Hut", parsedWeb.tracks[0].artist)
+        assertEquals(5_995_000L, parsedWeb.tracks[0].durationMs)
+        assertEquals(1, parsedWeb.playlists.size)
+        assertEquals("VLPL0LcMeEuj9ffUHXnQcf88NspyU186A1b3", parsedWeb.playlists[0].browseId)
+
+        val plHeaderJson = JSONObject("""{"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"My Bangla Gojol Mix"}]}}}}""")
+        assertEquals("My Bangla Gojol Mix", YtMusicClient.parsePlaylistHeaderTitle(plHeaderJson))
     }
 }
