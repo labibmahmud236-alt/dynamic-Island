@@ -249,6 +249,7 @@ class OnlineMusicManager @Inject constructor(
             it.copy(
                 linkInput = trimmed,
                 isImportingLink = true,
+                importedLinkResult = null,
                 linkImportError = null
             )
         }
@@ -479,6 +480,42 @@ class OnlineMusicManager @Inject constructor(
         if (fetchAutoRadio && _state.value.autoRadioEnabled) {
             replenishAutoRadio(track.videoId)
         }
+
+        // Proactively warm-resolve the next pending Spotify/external track so pressing Next is instant
+        val nextTrack = queue.getOrNull(index + 1)
+        if (nextTrack != null && nextTrack.isPendingResolve) {
+            scope.launch {
+                runCatching {
+                    val resolved = YtMusicClient.resolvePlayableTrack(nextTrack)
+                    if (!resolved.isPendingResolve) {
+                        onPendingTrackResolved(nextTrack.videoId, resolved)
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun onPendingTrackResolved(pendingVideoId: String, resolved: MusicTrack) {
+        if (pendingVideoId == resolved.videoId) return
+        serialQueueBackup = serialQueueBackup.map { if (it.videoId == pendingVideoId) resolved else it }
+        _state.update { st ->
+            val updatedQueue = st.queue.map { if (it.videoId == pendingVideoId) resolved else it }
+            val updatedCurrent = if (st.currentTrack?.videoId == pendingVideoId) resolved else st.currentTrack
+            val updatedImport = st.importedLinkResult?.let { imp ->
+                imp.copy(
+                    tracks = imp.tracks.map { if (it.videoId == pendingVideoId) resolved else it },
+                    startVideoId = if (imp.startVideoId == pendingVideoId) resolved.videoId else imp.startVideoId
+                )
+            }
+            st.copy(
+                queue = updatedQueue,
+                currentTrack = updatedCurrent,
+                importedLinkResult = updatedImport
+            )
+        }
+        if (_state.value.currentTrack?.videoId == resolved.videoId) {
+            loadLyricsForTrack(resolved)
+        }
     }
 
     private fun startPlaybackService() {
@@ -702,7 +739,21 @@ class OnlineMusicManager @Inject constructor(
     }
 
     fun downloadTrackAsMp3(track: MusicTrack) {
-        val url = "https://www.youtube.com/watch?v=${track.videoId}"
+        if (track.isPendingResolve) {
+            scope.launch {
+                val resolved = runCatching { YtMusicClient.resolvePlayableTrack(track) }.getOrNull()
+                if (resolved != null && !resolved.isPendingResolve) {
+                    onPendingTrackResolved(track.videoId, resolved)
+                    enqueueMp3DownloadByVideoId(resolved.videoId)
+                }
+            }
+            return
+        }
+        enqueueMp3DownloadByVideoId(track.videoId)
+    }
+
+    private fun enqueueMp3DownloadByVideoId(videoId: String) {
+        val url = "https://www.youtube.com/watch?v=$videoId"
         downloadManager.enqueueDownload(
             rawUrl = url,
             category = DownloadMediaCategory.AUDIO,

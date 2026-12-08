@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.4",
-  "versionName": "1.0.4",
-  "versionCode": 5,
-  "releaseTitle": "Dynamic Island v1.0.4 — Spotify & Shadhin Music Link Streaming",
-  "changelog": "• Fixed Spotify Link Streaming (Playlists, Albums, Tracks, Artists & spotify.link): upgraded to a 3-tier Embed + oEmbed + Link-Preview resolver that extracts full Spotify playlist/album tracklists (up to 25 songs in serial order) and streams them directly inside Island Music\n• Added Shadhin Music Support (shadhinmusic.com): paste or share Shadhin Music songs, albums, playlists, podcasts, and Bangla audiobooks with fast gzip metadata extraction and bilingual Bangla/English audio matching\n• Expanded Universal Music Link & Share Sheet support for YouTube, YT Music, Spotify, Shadhin Music, Apple Music, SoundCloud & more",
-  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.4/DynamicIsland-v1.0.4-arm64-v8a.apk",
-  "apkSizeBytesArm64": 96334606,
-  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.4/DynamicIsland-v1.0.4-armeabi-v7a.apk",
-  "apkSizeBytesArmv7": 87913256,
-  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.4/DynamicIsland-v1.0.4-arm64-v8a.apk",
-  "apkSizeBytes": 96334606,
-  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.4"
+  "tagName": "v1.0.5",
+  "versionName": "1.0.5",
+  "versionCode": 6,
+  "releaseTitle": "Dynamic Island v1.0.5 — Full Spotify Playlists (No 25-Track Cap) & Accurate Shadhin Matching",
+  "changelog": "• Removed 25-track cap on Spotify playlists & albums: now loads EVERY track in exact 1:1 serial order (10 tracks -> exact 10, 50 -> all 50, 100 -> all 100) with Track #1 guaranteed never missing, instant lazy-stream resolution, and next-track pre-warming\n• Added YouTube playlist continuation pagination (loads up to 400 tracks on large YouTube playlists)\n• Fixed Shadhin Music relevance filtering: strictly matches English + Bengali titles so Shadhin songs/albums never mix in unrelated random songs, and clearly notifies when a Shadhin audiobook is paid/exclusive inside the Shadhin Music app",
+  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.5/DynamicIsland-v1.0.5-arm64-v8a.apk",
+  "apkSizeBytesArm64": 96338702,
+  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.5/DynamicIsland-v1.0.5-armeabi-v7a.apk",
+  "apkSizeBytesArmv7": 87917352,
+  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.5/DynamicIsland-v1.0.5-arm64-v8a.apk",
+  "apkSizeBytes": 96338702,
+  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.5"
 }

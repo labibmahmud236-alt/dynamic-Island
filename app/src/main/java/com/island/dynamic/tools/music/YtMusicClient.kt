@@ -54,6 +54,7 @@ object YtMusicClient {
         "com.google.visionos.youtube/1.02(RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; en_US)"
 
     private val streamCache = ConcurrentHashMap<String, StreamResolution>()
+    private val pendingTrackCache = ConcurrentHashMap<String, MusicTrack>()
 
     @Volatile
     private var cachedVisitorData: String = ""
@@ -307,7 +308,7 @@ object YtMusicClient {
                     "VL$rawId"
                 }
 
-                // Primary: YouTube Music browse
+                // Primary: YouTube Music browse (+ continuation pagination so >100 track playlists load completely!)
                 val ytMusicAttempt = runCatching {
                     val body = JSONObject()
                         .put("context", webRemixContext())
@@ -317,17 +318,39 @@ object YtMusicClient {
                         body = body.toString(),
                         headers = webRemixHeaders()
                     )
-                    val root = JSONObject(raw)
+                    var root = JSONObject(raw)
                     val title = parsePlaylistHeaderTitle(root)
-                    val tracks = parseTracksRecursively(root, defaultSource = "Playlist")
-                    PlaylistDetailsResult(title = title.ifBlank { "Playlist" }, tracks = tracks)
+                    val allTracks = LinkedHashMap<String, MusicTrack>()
+                    parseTracksRecursively(root, defaultSource = "Playlist").forEach { allTracks.putIfAbsent(it.videoId, it) }
+
+                    var contToken = extractContinuationToken(root)
+                    var page = 0
+                    while (!contToken.isNullOrBlank() && page < 4 && allTracks.size < 400) {
+                        page += 1
+                        val nextBody = JSONObject()
+                            .put("context", webRemixContext())
+                            .put("continuation", contToken)
+                        val nextRaw = runCatching {
+                            httpPostJson(
+                                url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                                body = nextBody.toString(),
+                                headers = webRemixHeaders()
+                            )
+                        }.getOrNull() ?: break
+                        root = JSONObject(nextRaw)
+                        val before = allTracks.size
+                        parseTracksRecursively(root, defaultSource = "Playlist").forEach { allTracks.putIfAbsent(it.videoId, it) }
+                        if (allTracks.size == before) break
+                        contToken = extractContinuationToken(root)
+                    }
+                    PlaylistDetailsResult(title = title.ifBlank { "Playlist" }, tracks = allTracks.values.toList())
                 }.getOrNull()
 
                 if (ytMusicAttempt != null && ytMusicAttempt.tracks.isNotEmpty()) {
                     return@runCatching ytMusicAttempt
                 }
 
-                // Fallback: Regular YouTube Web browse (covers non-music Gojol/Waz/Story playlists!)
+                // Fallback: Regular YouTube Web browse (+ continuation pagination for >100 track Gojol/Story playlists!)
                 val webBody = JSONObject()
                     .put("context", youtubeWebContext())
                     .put("browseId", normalizedId)
@@ -336,9 +359,33 @@ object YtMusicClient {
                     body = webBody.toString(),
                     headers = youtubeWebHeaders()
                 )
-                val webRoot = JSONObject(webRaw)
+                var webRoot = JSONObject(webRaw)
                 val webTitle = parsePlaylistHeaderTitle(webRoot)
-                val webTracks = parseYoutubeWebPlaylistTracks(webRoot)
+                val allWebTracks = LinkedHashMap<String, MusicTrack>()
+                parseYoutubeWebPlaylistTracks(webRoot).forEach { allWebTracks.putIfAbsent(it.videoId, it) }
+
+                var webCont = extractContinuationToken(webRoot)
+                var webPage = 0
+                while (!webCont.isNullOrBlank() && webPage < 4 && allWebTracks.size < 400) {
+                    webPage += 1
+                    val nextBody = JSONObject()
+                        .put("context", youtubeWebContext())
+                        .put("continuation", webCont)
+                    val nextRaw = runCatching {
+                        httpPostJson(
+                            url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                            body = nextBody.toString(),
+                            headers = youtubeWebHeaders()
+                        )
+                    }.getOrNull() ?: break
+                    webRoot = JSONObject(nextRaw)
+                    val before = allWebTracks.size
+                    parseYoutubeWebPlaylistTracks(webRoot).forEach { allWebTracks.putIfAbsent(it.videoId, it) }
+                    if (allWebTracks.size == before) break
+                    webCont = extractContinuationToken(webRoot)
+                }
+
+                val webTracks = allWebTracks.values.toList()
                 if (webTracks.isEmpty()) {
                     throw IllegalStateException("No playable items found in this playlist")
                 }
@@ -421,6 +468,7 @@ object YtMusicClient {
         val entityType: String,
         val title: String,
         val subtitle: String,
+        val coverUrl: String = "",
         val tracks: List<ExternalTrackSeed>
     )
 
@@ -429,6 +477,7 @@ object YtMusicClient {
         val banglaTitle: String = "",
         val artistOrAuthor: String = "",
         val contentKind: String = "Music",
+        val isPaidExclusive: Boolean = false,
         val trackSeeds: List<ExternalTrackSeed> = emptyList()
     )
 
@@ -448,13 +497,13 @@ object YtMusicClient {
             }
         }
 
-        // Step 1: Official Spotify Embed endpoint (full tracklist for playlists/albums/artists + exact track metadata)
+        // Step 1: Official Spotify Embed endpoint — preserves EVERY track (no 25-cap, Track #1 guaranteed at index 0!)
         val parsedEmbed = entity?.let { (kind, id) ->
             runCatching {
                 val (_, embedHtml) = httpGetWithFinalUrl(
                     startUrl = "https://open.spotify.com/embed/$kind/$id",
                     headers = mapOf("User-Agent" to WEB_USER_AGENT, "Accept-Language" to "en-US,en;q=0.9"),
-                    maxBytes = 384 * 1024
+                    maxBytes = 768 * 1024
                 )
                 parseSpotifyEmbedNextData(embedHtml)
             }.getOrNull()
@@ -462,45 +511,41 @@ object YtMusicClient {
 
         if (parsedEmbed != null) {
             if (parsedEmbed.tracks.isNotEmpty()) {
-                val matched = matchExternalTracksToYoutube(parsedEmbed.tracks.take(25))
-                if (matched.isNotEmpty()) {
-                    val label = parsedEmbed.entityType.replaceFirstChar { it.uppercase() }.ifBlank { "Playlist" }
-                    return MusicLinkImportResult(
-                        title = parsedEmbed.title.ifBlank { "Spotify $label" },
-                        subtitle = "Spotify $label • ${matched.size} playable audio tracks",
-                        sourceUrl = originalUrl,
-                        playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
-                        tracks = matched,
-                        startVideoId = matched.first().videoId
-                    )
-                }
+                val allTracks = buildExternalPlaylistTracksZeroDrop(
+                    seeds = parsedEmbed.tracks,
+                    fallbackCoverUrl = parsedEmbed.coverUrl,
+                    sourceTag = "Spotify",
+                    eagerMatchCount = minOf(8, parsedEmbed.tracks.size)
+                )
+                val label = parsedEmbed.entityType.replaceFirstChar { it.uppercase() }.ifBlank { "Playlist" }
+                return MusicLinkImportResult(
+                    title = parsedEmbed.title.ifBlank { "Spotify $label" },
+                    subtitle = "Spotify $label • ${allTracks.size} tracks ready in exact serial order",
+                    sourceUrl = originalUrl,
+                    playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
+                    tracks = allTracks,
+                    startVideoId = allTracks.first().videoId
+                )
             }
 
             // Single track / episode / show from Spotify Embed
-            val query = listOf(parsedEmbed.title, parsedEmbed.subtitle)
-                .filter { it.isNotBlank() }
-                .joinToString(" ")
-                .trim()
-            if (query.isNotBlank()) {
-                val filter = if (parsedEmbed.entityType.equals("track", true)) MusicSearchFilter.SONGS else MusicSearchFilter.ALL
-                val found = searchCombined(query, filter).getOrNull()
-                    ?.takeIf { it.tracks.isNotEmpty() }
-                    ?: searchCombined(query, MusicSearchFilter.ALL).getOrNull()
-                if (found != null && found.tracks.isNotEmpty()) {
-                    val lead = found.tracks.first()
-                    val radio = if (parsedEmbed.entityType.equals("track", true)) {
-                        getRadioQueue(lead.videoId).getOrDefault(emptyList())
-                    } else emptyList()
-                    val combined = (listOf(lead) + found.tracks.drop(1).take(12) + radio).distinctBy { it.videoId }
-                    return MusicLinkImportResult(
-                        title = parsedEmbed.title.ifBlank { lead.title },
-                        subtitle = "Spotify • ${combined.size} playable tracks ready",
-                        sourceUrl = originalUrl,
-                        playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
-                        tracks = combined,
-                        startVideoId = lead.videoId
-                    )
-                }
+            val seed = ExternalTrackSeed(title = parsedEmbed.title, artist = parsedEmbed.subtitle)
+            val matchedLead = matchSingleExternalTrack(seed)
+            if (matchedLead != null) {
+                val exactLead = matchedLead.copy(
+                    title = parsedEmbed.title.ifBlank { matchedLead.title },
+                    artist = parsedEmbed.subtitle.ifBlank { matchedLead.artist },
+                    thumbnailUrl = matchedLead.thumbnailUrl.ifBlank { parsedEmbed.coverUrl },
+                    sourceLabel = "Spotify"
+                )
+                return MusicLinkImportResult(
+                    title = exactLead.title,
+                    subtitle = "Spotify • Exact audio track ready to stream",
+                    sourceUrl = originalUrl,
+                    playlistId = entity?.let { "spotify_${it.first}_${it.second}" },
+                    tracks = listOf(exactLead),
+                    startVideoId = exactLead.videoId
+                )
             }
         }
 
@@ -555,13 +600,7 @@ object YtMusicClient {
             )
         }
 
-        // If it's a Spotify playlist/mix and we got its title, check for matching YT Music playlist OR combined songs
-        val searchQuery = if (entity?.first == "playlist") {
-            listOf(cleanTitle, artistHint.take(45)).filter { it.isNotBlank() }.joinToString(" ").take(90)
-        } else {
-            listOf(cleanTitle, artistHint.take(45)).filter { it.isNotBlank() }.joinToString(" ").take(90)
-        }
-
+        val searchQuery = listOf(cleanTitle, artistHint.take(45)).filter { it.isNotBlank() }.joinToString(" ").take(90)
         val found = searchCombined(searchQuery, MusicSearchFilter.ALL).getOrNull()
             ?: searchCombined(cleanTitle, MusicSearchFilter.ALL).getOrThrow()
 
@@ -595,22 +634,25 @@ object YtMusicClient {
         val meta = parseShadhinHtmlMetadata(finalUrl, html)
             ?: throw IllegalStateException("Could not read song or audiobook details from this Shadhin Music link")
 
-        // If Shadhin page exposes multiple distinct public song titles (album/playlist), resolve them in serial order
+        // If Shadhin page exposes multiple distinct public song titles (album/playlist), keep ALL of them in exact order
         if (meta.trackSeeds.size >= 2 && meta.contentKind != "Audiobook") {
-            val matched = matchExternalTracksToYoutube(meta.trackSeeds.take(20))
-            if (matched.isNotEmpty()) {
-                return MusicLinkImportResult(
-                    title = meta.title,
-                    subtitle = "Shadhin Music (${meta.contentKind}) • ${matched.size} playable tracks",
-                    sourceUrl = originalUrl,
-                    playlistId = null,
-                    tracks = matched,
-                    startVideoId = matched.first().videoId
-                )
-            }
+            val allTracks = buildExternalPlaylistTracksZeroDrop(
+                seeds = meta.trackSeeds,
+                fallbackCoverUrl = "",
+                sourceTag = "Shadhin",
+                eagerMatchCount = minOf(8, meta.trackSeeds.size)
+            )
+            return MusicLinkImportResult(
+                title = meta.title,
+                subtitle = "Shadhin Music (${meta.contentKind}) • ${allTracks.size} tracks in serial order",
+                sourceUrl = originalUrl,
+                playlistId = null,
+                tracks = allTracks,
+                startVideoId = allTracks.first().videoId
+            )
         }
 
-        // Build rich Bengali + English search queries so Shadhin Bangla songs, gojol, podcasts & audiobooks match accurately
+        // Build targeted Bengali + English search queries
         val queries = LinkedHashSet<String>()
         val mainQuery = listOf(meta.title, meta.artistOrAuthor).filter { it.isNotBlank() }.joinToString(" ").trim()
         if (mainQuery.isNotBlank()) queries.add(mainQuery)
@@ -620,7 +662,6 @@ object YtMusicClient {
         }
         if (meta.contentKind.equals("Audiobook", ignoreCase = true) && mainQuery.isNotBlank()) {
             queries.add("$mainQuery audio book")
-            if (meta.banglaTitle.isNotBlank()) queries.add("${meta.banglaTitle} গল্প অডিও বুক")
         }
         if (meta.title.isNotBlank()) queries.add(meta.title)
 
@@ -638,9 +679,26 @@ object YtMusicClient {
             }
         }
 
-        val tracks = merged.values.toList()
-        if (tracks.isEmpty()) {
-            throw IllegalStateException("No playable audio matches found for \"${meta.title}\"")
+        // STRICT RELEVANCE FILTER: never dump unrelated random songs/gojol for Shadhin-exclusive titles!
+        val expectedTitles = listOf(meta.title, meta.banglaTitle).filter { it.isNotBlank() }
+        val relevantTracks = merged.values.filter { candidate ->
+            isTrackRelevantToQuery(
+                candidate = candidate,
+                expectedTitles = expectedTitles,
+                expectedArtist = meta.artistOrAuthor
+            )
+        }
+
+        if (relevantTracks.isEmpty()) {
+            val displayLabel = if (meta.banglaTitle.isNotBlank()) "${meta.title} (${meta.banglaTitle})" else meta.title
+            if (meta.isPaidExclusive || meta.contentKind.equals("Audiobook", ignoreCase = true)) {
+                throw IllegalStateException(
+                    "\"$displayLabel\" is a Shadhin Music exclusive/paid ${meta.contentKind.lowercase()} and is not publicly available on YouTube. Please listen to Shadhin-exclusive paid content inside the Shadhin Music app."
+                )
+            }
+            throw IllegalStateException(
+                "No matching public audio found for \"$displayLabel\" on YouTube. Try a song or playlist that is publicly available."
+            )
         }
 
         val displayTitle = if (meta.artistOrAuthor.isNotBlank() && !meta.title.contains(meta.artistOrAuthor, true)) {
@@ -649,11 +707,11 @@ object YtMusicClient {
 
         return MusicLinkImportResult(
             title = displayTitle,
-            subtitle = "Shadhin Music (${meta.contentKind}) • ${tracks.size} playable audio tracks",
+            subtitle = "Shadhin Music (${meta.contentKind}) • ${relevantTracks.size} matched audio tracks",
             sourceUrl = originalUrl,
             playlistId = null,
-            tracks = tracks,
-            startVideoId = tracks.first().videoId
+            tracks = relevantTracks,
+            startVideoId = relevantTracks.first().videoId
         )
     }
 
@@ -719,29 +777,233 @@ object YtMusicClient {
         )
     }
 
-    private suspend fun matchExternalTracksToYoutube(seeds: List<ExternalTrackSeed>): List<MusicTrack> = coroutineScope {
-        val semaphore = Semaphore(6)
-        val indexedMatches = seeds.mapIndexed { idx, seed ->
+    /**
+     * Preserves 100% of external playlist/album tracks in EXACT 1:1 serial order (ZERO dropped tracks,
+     * Track #1 guaranteed at index 0!). Eagerly pre-resolves the first [eagerMatchCount] tracks for
+     * instant playback, while keeping all remaining tracks (e.g. 9..100) as instant-loading pending
+     * tracks that resolve automatically on play or warm-resolve ahead of Next.
+     */
+    private suspend fun buildExternalPlaylistTracksZeroDrop(
+        seeds: List<ExternalTrackSeed>,
+        fallbackCoverUrl: String,
+        sourceTag: String,
+        eagerMatchCount: Int = 8
+    ): List<MusicTrack> = coroutineScope {
+        val eagerSize = eagerMatchCount.coerceIn(0, seeds.size)
+        val semaphore = Semaphore(4)
+        val eagerMatched = (0 until eagerSize).map { idx ->
             async {
                 semaphore.withPermit {
-                    val primaryArtist = seed.artist.split(",", "•", "·").firstOrNull().orEmpty().trim()
-                    val q = listOf(seed.title, primaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
-                    if (q.isBlank()) return@withPermit idx to null
-                    val match = search(q, MusicSearchFilter.SONGS).getOrNull()?.tracks?.firstOrNull()
-                        ?: searchYoutubeWeb(q).getOrNull()?.tracks?.firstOrNull()
-                    idx to match
+                    idx to matchSingleExternalTrack(seeds[idx])
                 }
             }
-        }.awaitAll()
+        }.awaitAll().toMap()
 
-        val seenIds = HashSet<String>()
-        val ordered = ArrayList<MusicTrack>(indexedMatches.size)
-        indexedMatches.sortedBy { it.first }.forEach { (_, track) ->
-            if (track != null && seenIds.add(track.videoId)) {
-                ordered.add(track)
+        val usedVideoIds = HashSet<String>()
+        val result = ArrayList<MusicTrack>(seeds.size)
+        seeds.forEachIndexed { idx, seed ->
+            val primaryArtist = seed.artist.split(",", "•", "·").firstOrNull().orEmpty().trim()
+            val query = listOf(seed.title, primaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
+            val durText = if (seed.durationMs > 0L) MusicFormatUtils.formatMs(seed.durationMs) else ""
+            val pendingId = "pending:${sourceTag.lowercase()}_${idx}_${(seed.title + seed.artist).hashCode().toUInt()}"
+
+            val matched = eagerMatched[idx]
+            if (matched != null && usedVideoIds.add(matched.videoId)) {
+                result.add(
+                    matched.copy(
+                        title = seed.title.ifBlank { matched.title },
+                        artist = seed.artist.ifBlank { matched.artist },
+                        durationMs = if (seed.durationMs > 0L) seed.durationMs else matched.durationMs,
+                        durationText = durText.ifBlank { matched.durationText },
+                        thumbnailUrl = matched.thumbnailUrl.ifBlank { fallbackCoverUrl },
+                        sourceLabel = sourceTag,
+                        resolveQuery = query
+                    )
+                )
+            } else {
+                // Keep exact slot (NEVER drop Track #1 or any track!) — resolves transparently when played or warmed
+                result.add(
+                    MusicTrack(
+                        videoId = pendingId,
+                        title = seed.title,
+                        artist = seed.artist.ifBlank { sourceTag },
+                        durationText = durText,
+                        durationMs = seed.durationMs,
+                        thumbnailUrl = fallbackCoverUrl,
+                        sourceLabel = sourceTag,
+                        resolveQuery = query
+                    )
+                )
             }
         }
-        ordered
+        result
+    }
+
+    /**
+     * 4-tier accurate single-track matcher (YT Music SONGS -> YT Music ALL -> YT Web -> stripped title YT Web)
+     * so Track #1 and tracks with brackets/remaster tags never fail to match.
+     */
+    private suspend fun matchSingleExternalTrack(seed: ExternalTrackSeed): MusicTrack? {
+        val primaryArtist = seed.artist.split(",", "•", "·").firstOrNull().orEmpty().trim()
+        val fullQuery = listOf(seed.title, primaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (fullQuery.isBlank()) return null
+
+        val strippedTitle = seed.title
+            .replace(Regex("""\s*[\(\[](?:feat\.?|ft\.?|from|remaster|deluxe|version|bonus|explicit|radio)[^\)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*-\s*(?:From|Remaster|Single|Radio|Live).*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val cleanQuery = listOf(strippedTitle.ifBlank { seed.title }, primaryArtist)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+
+        return search(fullQuery, MusicSearchFilter.SONGS).getOrNull()?.tracks?.firstOrNull()
+            ?: search(fullQuery, MusicSearchFilter.ALL).getOrNull()?.tracks?.firstOrNull()
+            ?: searchYoutubeWeb(fullQuery).getOrNull()?.tracks?.firstOrNull()
+            ?: if (cleanQuery != fullQuery) {
+                search(cleanQuery, MusicSearchFilter.ALL).getOrNull()?.tracks?.firstOrNull()
+                    ?: searchYoutubeWeb(cleanQuery).getOrNull()?.tracks?.firstOrNull()
+            } else null
+            ?: if (strippedTitle.isNotBlank() && strippedTitle != fullQuery) {
+                searchYoutubeWeb(strippedTitle).getOrNull()?.tracks?.firstOrNull()
+            } else null
+    }
+
+    /**
+     * Resolves a lazy-loaded external track (`pending:...`) into a real 11-character YouTube videoId.
+     */
+    suspend fun resolvePlayableTrack(track: MusicTrack): MusicTrack = withContext(Dispatchers.IO) {
+        if (!track.isPendingResolve) return@withContext track
+        pendingTrackCache[track.videoId]?.let { return@withContext it }
+
+        val seed = ExternalTrackSeed(
+            title = track.title,
+            artist = track.artist,
+            durationMs = track.durationMs
+        )
+        val fallbackMatch = if (track.resolveQuery.isNotBlank()) {
+            searchCombined(track.resolveQuery, MusicSearchFilter.ALL).getOrNull()?.tracks?.firstOrNull()
+        } else null
+        val matched = matchSingleExternalTrack(seed)
+            ?: fallbackMatch
+            ?: throw IllegalStateException("Could not find playable audio stream for \"${track.title}\"")
+
+        val upgraded = matched.copy(
+            title = track.title.ifBlank { matched.title },
+            artist = track.artist.ifBlank { matched.artist },
+            durationMs = if (track.durationMs > 0L) track.durationMs else matched.durationMs,
+            durationText = track.durationText.ifBlank { matched.durationText },
+            thumbnailUrl = matched.thumbnailUrl.ifBlank { track.thumbnailUrl },
+            sourceLabel = track.sourceLabel,
+            resolveQuery = track.resolveQuery
+        )
+        pendingTrackCache[track.videoId] = upgraded
+        upgraded
+    }
+
+    suspend fun resolveAudioStreamForTrack(
+        context: Context,
+        track: MusicTrack,
+        qualityPref: MusicQualityPref = MusicQualityPref.AUTO_HIGH,
+        forceRefresh: Boolean = false
+    ): Result<Pair<MusicTrack, StreamResolution>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val readyTrack = resolvePlayableTrack(track)
+            val resolution = resolveAudioStream(
+                context = context,
+                videoId = readyTrack.videoId,
+                qualityPref = qualityPref,
+                forceRefresh = forceRefresh
+            ).getOrThrow()
+            readyTrack to resolution
+        }
+    }
+
+    private val RELEVANCE_STOP_WORDS = setOf(
+        "the", "and", "for", "with", "from", "feat", "official", "video", "audio", "song",
+        "songs", "music", "full", "part", "book", "audiobook", "story", "episode", "bangla",
+        "bengali", "new", "by", "of", "in", "to", "a", "an", "on", "at", "hd", "4k", "mv",
+        "পর্ব", "গান", "গল্প", "অডিও", "বুক", "বাংলা", "নতুন", "ফুল", "সকল", "সিজন"
+    )
+
+    internal fun tokenizeTitleWords(text: String): List<String> =
+        Regex("""[\p{L}\p{N}]+""")
+            .findAll(text.lowercase(Locale.ROOT))
+            .map { it.value }
+            .filter { it.length >= 2 && it !in RELEVANCE_STOP_WORDS }
+            .distinct()
+            .toList()
+
+    /**
+     * Strict relevance checker preventing unrelated random YouTube results from masquerading
+     * as a Shadhin Music song/audiobook that does not exist publicly on YouTube.
+     */
+    internal fun isTrackRelevantToQuery(
+        candidate: MusicTrack,
+        expectedTitles: List<String>,
+        expectedArtist: String
+    ): Boolean {
+        val candTitleLower = candidate.title.lowercase(Locale.ROOT)
+        val candAllLower = "${candidate.title} ${candidate.artist}".lowercase(Locale.ROOT)
+        val candTitleTokens = tokenizeTitleWords(candidate.title).toSet()
+        val candAllTokens = tokenizeTitleWords(candAllLower).toSet()
+
+        for (rawExpected in expectedTitles) {
+            val cleanExpected = rawExpected.trim().lowercase(Locale.ROOT)
+            if (cleanExpected.length >= 4 && cleanExpected in candTitleLower) {
+                return true
+            }
+            val expTokens = tokenizeTitleWords(cleanExpected)
+            if (expTokens.isEmpty()) continue
+            val matchedInTitle = expTokens.count { t ->
+                t in candTitleTokens || candTitleLower.contains(t)
+            }
+            val matchedInAll = expTokens.count { t ->
+                t in candAllTokens || candAllLower.contains(t)
+            }
+            val ratioTitle = matchedInTitle.toDouble() / expTokens.size.toDouble()
+            val ratioAll = matchedInAll.toDouble() / expTokens.size.toDouble()
+            val enoughTitle = when (expTokens.size) {
+                1 -> matchedInTitle == 1
+                2 -> matchedInTitle == 2 || (matchedInTitle == 1 && expectedArtist.isNotBlank() && tokenizeTitleWords(expectedArtist).any { it in candAllTokens })
+                else -> matchedInTitle >= 2 && ratioTitle >= 0.55
+            }
+            if (enoughTitle || (expTokens.size >= 2 && matchedInAll == expTokens.size && ratioAll >= 1.0)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun extractContinuationToken(root: JSONObject): String? {
+        var found: String? = null
+        fun walk(node: Any?) {
+            if (found != null) return
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("continuationCommand")?.optString("token")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                        found = it
+                        return
+                    }
+                    node.optJSONObject("nextContinuationData")?.optString("continuation")?.trim()?.takeIf { it.isNotBlank() }?.let {
+                        found = it
+                        return
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext() && found == null) {
+                        walk(node.opt(keys.next()))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        if (found != null) break
+                        walk(node.opt(i))
+                    }
+                }
+            }
+        }
+        walk(root)
+        return found
     }
 
     private fun isGenericSpotifyPlaceholder(text: String): Boolean {
@@ -767,6 +1029,21 @@ object YtMusicClient {
         val entityType = entity.optString("type").trim()
         val name = cleanSpotifyText(entity.optString("name"))
         if (name.isBlank()) return null
+
+        val coverUrl = entity.optJSONObject("coverArt")
+            ?.optJSONArray("sources")
+            ?.optJSONObject(0)
+            ?.optString("url")
+            ?.trim()
+            .orEmpty()
+            .ifBlank {
+                entity.optJSONObject("visualIdentity")
+                    ?.optJSONArray("image")
+                    ?.optJSONObject(0)
+                    ?.optString("url")
+                    ?.trim()
+                    .orEmpty()
+            }
 
         val artistNames = ArrayList<String>()
         val artistsArr = entity.optJSONArray("artists")
@@ -796,6 +1073,7 @@ object YtMusicClient {
             entityType = entityType,
             title = name,
             subtitle = subtitle,
+            coverUrl = coverUrl,
             tracks = seeds
         )
     }
@@ -862,13 +1140,21 @@ object YtMusicClient {
             }
         }
 
-        // Extract optional Bengali title from Next.js SSR metadata (e.g. "titleBn":"মায়াবী জোছনার বসন্তে")
+        // Extract Bengali title from Next.js SSR metadata, skipping episode suffixes like "পর্ব ০১"
         val unesc = html.replace("\\\"", "\"")
-        val titleBn = Regex(""""titleBn"\s*:\s*"([^"]{2,100})"""").find(unesc)
-            ?.groupValues?.getOrNull(1)
-            ?.let { decodeHtmlEntities(it).trim() }
-            ?.takeIf { !it.contains("পর্ব") && !it.equals("null", true) }
+        val titleBn = Regex(""""titleBn"\s*:\s*"([^"]{2,100})"""").findAll(unesc)
+            .map { decodeHtmlEntities(it.groupValues[1]).trim() }
+            .firstOrNull { cand ->
+                cand.isNotBlank() &&
+                    !cand.contains("পর্ব") &&
+                    !cand.equals("null", true) &&
+                    !cand.equals("undefined", true)
+            }
             .orEmpty()
+
+        val paidTrue = Regex(""""isPaid"\s*:\s*true""").findAll(unesc).count()
+        val paidFalse = Regex(""""isPaid"\s*:\s*false""").findAll(unesc).count()
+        val isPaidExclusive = paidTrue > 0 && paidTrue >= paidFalse
 
         // Extract public track names for multi-song playlists/albums if present
         val trackSeeds = ArrayList<ExternalTrackSeed>()
@@ -890,6 +1176,7 @@ object YtMusicClient {
             banglaTitle = titleBn,
             artistOrAuthor = artistOrAuthor.takeUnless { it.equals("undefined", true) }.orEmpty(),
             contentKind = kind,
+            isPaidExclusive = isPaidExclusive,
             trackSeeds = trackSeeds
         )
     }

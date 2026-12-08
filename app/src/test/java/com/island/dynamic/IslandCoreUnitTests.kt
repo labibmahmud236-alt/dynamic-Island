@@ -706,4 +706,62 @@ class IslandCoreUnitTests {
             YtMusicClient.extractHtmlMetaContent("""<meta content="Listen to &#x27;Mayabi&#x27; &amp; more" property="og:description"/>""", "og:description")
         )
     }
+
+    @Test
+    fun `spotify embed keeps all 100 tracks including track 1 and shadhin relevance rejects unrelated songs`() {
+        val tracksJson = (1..100).joinToString(",") { i ->
+            """{"title":"Track Number $i","subtitle":"Artist $i","duration":${180_000 + i * 1000}}"""
+        }
+        val embed100 = """
+            <script id="__NEXT_DATA__">
+            {"props":{"pageProps":{"state":{"data":{"entity":{
+              "type":"playlist",
+              "name":"Top 100 Collection",
+              "coverArt":{"sources":[{"url":"https://image-cdn-ak.spotifycdn.com/image/cover100"}]},
+              "trackList":[$tracksJson]
+            }}}}}}
+            </script>
+        """.trimIndent()
+        val parsed100 = YtMusicClient.parseSpotifyEmbedNextData(embed100)
+        assertEquals(100, parsed100?.tracks?.size)
+        assertEquals("Track Number 1", parsed100?.tracks?.first()?.title)
+        assertEquals("Track Number 100", parsed100?.tracks?.last()?.title)
+        assertEquals("https://image-cdn-ak.spotifycdn.com/image/cover100", parsed100?.coverUrl)
+
+        // Shadhin BK/269 skips episode titleBn and flags paid exclusive content
+        val bk269Html = """
+            <meta property="og:title" content="Book : Muthor Vetor Telesmati | Author : Sheikh Abdul Hakim"/>
+            <script>self.__next_f.push([1,"{\"titleBn\":\"মুঠোর ভেতর তেলেসমাতি - পর্ব ০১\",\"isPaid\":false},{\"titleBn\":\"মুঠোর ভেতর তেলেসমাতি\",\"isPaid\":true},{\"isPaid\":true}"])</script>
+        """.trimIndent()
+        val bk269 = YtMusicClient.parseShadhinHtmlMetadata(
+            "https://shadhinmusic.com/details/BK/269/?type=AUDIOBOOK&contentSubType=EPISODE",
+            bk269Html
+        )
+        assertEquals("Muthor Vetor Telesmati", bk269?.title)
+        assertEquals("মুঠোর ভেতর তেলেসমাতি", bk269?.banglaTitle)
+        assertTrue(bk269?.isPaidExclusive == true)
+
+        // Relevance filter accepts exact matches and strictly rejects unrelated songs
+        assertTrue(
+            YtMusicClient.isTrackRelevantToQuery(
+                candidate = MusicTrack(videoId = "abc12345678", title = "Amar Bhitor Bahire - Habib Wahid", artist = "Habib Wahid"),
+                expectedTitles = listOf("Amar Bhitor Bahire"),
+                expectedArtist = "Habib Wahid"
+            )
+        )
+        assertFalse(
+            YtMusicClient.isTrackRelevantToQuery(
+                candidate = MusicTrack(videoId = "tZVYeA7TskM", title = "Muthor Bhetor Tumi Nei | Mahtim Shakib", artist = "Mahtim Shakib"),
+                expectedTitles = listOf("Muthor Vetor Telesmati", "মুঠোর ভেতর তেলেসমাতি"),
+                expectedArtist = "Sheikh Abdul Hakim"
+            )
+        )
+        assertFalse(
+            YtMusicClient.isTrackRelevantToQuery(
+                candidate = MusicTrack(videoId = "X-Y-zYLaLu8", title = "বিক্রীত আত্মার শোরুম - পর্ব ০১", artist = "Tahmid"),
+                expectedTitles = listOf("Muthor Vetor Telesmati", "মুঠোর ভেতর তেলেসমাতি"),
+                expectedArtist = "Sheikh Abdul Hakim"
+            )
+        )
+    }
 }

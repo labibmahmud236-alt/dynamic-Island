@@ -196,18 +196,22 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
 
         resolveJob = serviceScope.launch {
             val quality = musicManager.state.value.qualityPref
-            val result = YtMusicClient.resolveAudioStream(
+            val result = YtMusicClient.resolveAudioStreamForTrack(
                 context = applicationContext,
-                videoId = track.videoId,
+                track = track,
                 qualityPref = quality,
                 forceRefresh = forceRefresh
             )
             if (currentTrack?.videoId != track.videoId) return@launch
 
-            result.onSuccess { resolved ->
-                musicManager.onServiceStreamResolved(track, resolved)
-                val dur = resolved.durationMs.takeIf { it > 0L } ?: track.durationMs
-                updateMediaSessionMetadata(track, currentArtwork, dur)
+            result.onSuccess { (resolvedTrack, resolved) ->
+                if (track.isPendingResolve && !resolvedTrack.isPendingResolve) {
+                    currentTrack = resolvedTrack
+                    musicManager.onPendingTrackResolved(track.videoId, resolvedTrack)
+                }
+                musicManager.onServiceStreamResolved(resolvedTrack, resolved)
+                val dur = resolved.durationMs.takeIf { it > 0L } ?: resolvedTrack.durationMs
+                updateMediaSessionMetadata(resolvedTrack, currentArtwork, dur)
 
                 val httpFactory = ChunkedRangeHttpDataSource.Factory(
                     userAgent = resolved.userAgent,
