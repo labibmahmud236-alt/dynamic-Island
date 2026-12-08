@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ডাইনামিক আইল্যান্ড</string>
+    <string name="accessibility_service_label">ডাইনামিক আইল্যান্ড ওভারলে ও স্ট্যাটাস বার</string>
+    <string name="accessibility_service_description">ফ্রন্ট ক্যামেরা কাটআউটের চারপাশে ডাইনামিক আইল্যান্ড এবং কাস্টম স্ট্যাটাস বার প্রদর্শন করে, ফুলস্ক্রিন ভিডিও/গেমে অটো-হাইড করে এবং ডাবল-ট্যাপ লক স্ক্রিন সুবিধা দেয়। কোনো ব্যক্তিগত তথ্য সংগ্রহ করা হয় না।</string>
+    <string name="notification_listener_label">ডাইনামিক আইল্যান্ড নোটিফিকেশন ও মিডিয়া</string>
+
+    <string name="fgs_channel_name">ডাইনামিক আইল্যান্ড সার্ভিস</string>
+    <string name="fgs_channel_desc">ডাইনামিক আইল্যান্ড ওভারলে এবং লাইভ অ্যাক্টিভিটি সচল রাখে।</string>
+    <string name="fgs_notification_title">ডাইনামিক আইল্যান্ড চালু আছে</string>
+    <string name="fgs_notification_text">ক্যামেরা কাটআউটে সক্রিয় • সেটিংস খুলতে ট্যাপ করুন</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_dashboard">হোম</string>
+    <string name="nav_customize">কাস্টমাইজ</string>
+    <string name="nav_apps">অ্যাপস</string>
+    <string name="nav_advanced">হিস্ট্রি ও প্রো</string>
+    <string name="nav_setup">সেটআপ</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_title">ডাইনামিক আইল্যান্ড</string>
+    <string name="service_status_running">আইল্যান্ড সক্রিয়</string>
+    <string name="service_status_stopped">আইল্যান্ড বন্ধ</string>
+    <string name="service_toggle_desc">ওভারলে ও লাইভ অ্যাক্টিভিটি চালু করুন</string>
+    <string name="permission_health_title">পারমিশন স্ট্যাটাস</string>
+    <string name="open_wizard_btn">গাইডেড সেটআপ উইজার্ড</string>
+    <string name="test_sandbox_title">আইল্যান্ড টেস্ট স্যান্ডবক্স</string>
+    <string name="test_fake_notif">টেস্ট নোটিফিকেশন</string>
+    <string name="test_fake_otp">টেস্ট OTP এসএমএস</string>
+    <string name="test_fake_music">টেস্ট মিউজিক</string>
+    <string name="test_fake_call">টেস্ট ইনকামিং কল</string>
+    <string name="test_fake_charging">টেস্ট চার্জিং</string>
+    <string name="test_fake_nav">টেস্ট ম্যাপস নেভিগেশন</string>
+    <string name="test_fake_ride">টেস্ট রাইড ETA</string>
+    <string name="test_clear_all">টেস্ট ডেমো মুছুন</string>
+    <string name="quick_tutorial_title">জেসচার গাইড</string>
+    <string name="quick_tutorial_body">• ট্যাপ: অ্যাক্টিভিটি বড় করুন বা নোটিফিকেশন সেন্টার খুলুন\n• লং-প্রেস: এক্সপ্যান্ডেড কন্ট্রোল\n• নিচে সোয়াইপ: কুইক কন্ট্রোল প্যানেল\n• বামে/ডানে সোয়াইপ: বাতিল বা অ্যাক্টিভিটি পরিবর্তন\n• ডাবল-ট্যাপ: কাস্টম শর্টকাট (লক, টর্চ, অ্যাপ)</string>
+
+    <!-- Permissions & Onboarding -->
+    <string name="onboarding_title">সেটআপ উইজার্ড</string>
+    <string name="onboarding_subtitle">নিখুঁত iPhone-এর মতো ডাইনামিক আইল্যান্ড অভিজ্ঞতার জন্য নিচের পারমিশনগুলো দিন। সব ডেটা ১০০% আপনার ফোনেই অফলাইনে থাকে।</string>
+    <string name="perm_granted">অনুমোদিত</string>
+    <string name="perm_missing">অনুমতি প্রয়োজন</string>
+    <string name="perm_grant_btn">অনুমতি দিন</string>
+    <string name="perm_overlay_title">অন্যান্য অ্যাপের ওপর প্রদর্শন</string>
+    <string name="perm_overlay_desc">ফ্রন্ট ক্যামেরা কাটআউটের চারপাশে আইল্যান্ড পিল দেখানোর জন্য প্রয়োজন।</string>
+    <string name="perm_accessibility_title">অ্যাক্সেসিবিলিটি সার্ভিস</string>
+    <string name="perm_accessibility_desc">স্ট্যাটাস বারের ওপর পরিষ্কার ওভারলে, ফুলস্ক্রিন ভিডিও/গেমে অটো-হাইড এবং স্ক্রিন লক জেসচারের জন্য প্রয়োজন।</string>
+    <string name="perm_notif_listener_title">নোটিফিকেশন অ্যাক্সেস</string>
+    <string name="perm_notif_listener_desc">নতুন নোটিফিকেশন, ইনলাইন রিপ্লাই, OTP শনাক্তকরণ এবং মিডিয়া কন্ট্রোলের জন্য প্রয়োজন।</string>
+    <string name="perm_post_notif_title">নোটিফিকেশন দেখানোর অনুমতি (Android 13+)</string>
+    <string name="perm_post_notif_desc">ব্যাকগ্রাউন্ড সার্ভিসটি সচল রাখার নোটিফিকেশন দেখাতে প্রয়োজন।</string>
+    <string name="perm_phone_title">ফোন ও কল কন্ট্রোল</string>
+    <string name="perm_phone_desc">ডুয়াল-সিম সিগন্যাল এবং ইনকামিং কল রিসিভ/কাটার বাটনের জন্য প্রয়োজন।</string>
+    <string name="perm_bluetooth_title">ব্লুটুথ কানেক্ট (Android 12+)</string>
+    <string name="perm_bluetooth_desc">ইয়ারবাডস বা হেডফোন কানেক্ট হলে নাম ও ব্যাটারি পার্সেন্ট দেখাতে।</string>
+    <string name="perm_write_settings_title">সিস্টেম সেটিংস পরিবর্তন</string>
+    <string name="perm_write_settings_desc">ঐচ্ছিক: কুইক কন্ট্রোলে ব্রাইটনেস ও অটো-রোটেট ব্যবহারের জন্য।</string>
+    <string name="perm_dnd_title">ডু নট ডিস্টার্ব অ্যাক্সেস</string>
+    <string name="perm_dnd_desc">ঐচ্ছিক: কুইক কন্ট্রোল থেকে সাইলেন্ট বা DND চালু/বন্ধ করতে।</string>
+    <string name="perm_battery_title">ব্যাটারি অপটিমাইজেশন বন্ধ</string>
+    <string name="perm_battery_desc">ব্যাকগ্রাউন্ডে আইল্যান্ড সার্ভিস বন্ধ হওয়া থেকে রক্ষা করে।</string>
+    <string name="oem_guide_title">OEM অটোস্টার্ট ও ব্যাকগ্রাউন্ড টিপস</string>
+
+    <!-- Customization -->
+    <string name="customize_title">ডিজাইন ও কাস্টমাইজেশন</string>
+    <string name="live_preview_label">লাইভ ইন্টারঅ্যাক্টিভ প্রিভিউ</string>
+    <string name="section_dimensions">আকার ও কাটআউট পজিশন</string>
+    <string name="idle_width">সাধারণ প্রস্থ</string>
+    <string name="idle_height">সাধারণ উচ্চতা</string>
+    <string name="expanded_width">বড় প্রস্থ</string>
+    <string name="expanded_height">বড় উচ্চতা</string>
+    <string name="corner_radius">কর্নার রেডিয়াস</string>
+    <string name="offset_x">অনুভূমিক অফসেট (X)</string>
+    <string name="offset_y">উল্লম্ব অফসেট (Y)</string>
+    <string name="top_margin">উপরের মার্জিন</string>
+    <string name="section_themes">আইল্যান্ড থিম</string>
+    <string name="section_motion">অ্যানিমেশন ও জেসচার</string>
+    <string name="anim_speed">অ্যানিমেশন গতি</string>
+    <string name="spring_bounciness">স্প্রিং বাউন্স</string>
+    <string name="auto_collapse">অটো-কল্যাপ্স সময়</string>
+    <string name="font_size_scale">ফন্ট সাইজ</string>
+    <string name="haptic_feedback">হ্যাপটিক ভাইব্রেশন</string>
+    <string name="privacy_hide_content">নোটিফিকেশনের লেখা লুকান (প্রাইভেসি)</string>
+    <string name="hide_system_heads_up">সিস্টেম হেডস-আপ লুকানোর চেষ্টা</string>
+    <string name="show_on_lock_screen">লক স্ক্রিন / AOD-তে দেখান</string>
+    <string name="landscape_behavior">ল্যান্ডস্কেপ মোডে আচরণ</string>
+    <string name="double_tap_action">ডাবল-ট্যাপ অ্যাকশন</string>
+    <string name="quick_shortcut_app">কুইক কন্ট্রোল শর্টকাট অ্যাপ</string>
+    <string name="section_status_bar">কাস্টম স্ট্যাটাস বার</string>
+    <string name="status_bar_enabled">কাস্টম স্ট্যাটাস বার চালু</string>
+    <string name="status_bar_battery_icon">ব্যাটারি আইকন দেখান</string>
+    <string name="status_bar_battery_pct">ব্যাটারি % দেখান</string>
+    <string name="status_bar_battery_theme">ব্যাটারি ও চার্জার আইকন থিম</string>
+    <string name="status_bar_bg_mode">বার ব্যাকগ্রাউন্ড ও স্ক্রিন ম্যাচিং</string>
+    <string name="status_bar_wifi">Wi-Fi আইকন দেখান</string>
+    <string name="status_bar_sim">SIM সিগন্যাল দেখান (ডুয়াল-সিম)</string>
+    <string name="status_bar_autohide_fs">ফুলস্ক্রিন অ্যাপ/গেমে অটো-হাইড</string>
+    <string name="status_bar_autohide_kbd">ল্যান্ডস্কেপ কিবোর্ডে অটো-হাইড</string>
+    <string name="section_backup">ব্যাকআপ ও রিস্টোর</string>
+    <string name="export_settings">JSON এক্সপোর্ট</string>
+    <string name="import_settings">JSON ইমপোর্ট</string>
+    <string name="reset_defaults">ডিফল্ট রিসেট</string>
+
+    <!-- Apps & Filters -->
+    <string name="apps_title">অ্যাপ-ভিত্তিক নিয়ম ও ফিল্টার</string>
+    <string name="search_apps_hint">ইনস্টল করা অ্যাপ খুঁজুন...</string>
+    <string name="dnd_schedule_title">আইল্যান্ড নীরব সময়সূচি (DND)</string>
+    <string name="keyword_filter_title">উপেক্ষিত কীওয়ার্ড ফিল্টার</string>
+    <string name="quick_replies_title">কুইক রিপ্লাই টেমপ্লেট</string>
+
+    <!-- History & Advanced -->
+    <string name="advanced_title">হিস্ট্রি ও অ্যাডভান্সড টুলস</string>
+    <string name="notif_history_title">নোটিফিকেশন হিস্ট্রি</string>
+    <string name="clear_history">হিস্ট্রি মুছুন</string>
+    <string name="advanced_statusbar_title">অ্যাডভান্সড মোড: আসল সিস্টেম আইকন হাইড</string>
+    <string name="language_settings_title">ভাষা ও সংখ্যা</string>
+    <string name="bangla_numerals_toggle">বাংলা সংখ্যা ব্যবহার করুন (০-৯)</string>
+    <string name="live_activity_api_title">অন্য অ্যাপের জন্য লাইভ অ্যাক্টিভিটি API</string>
+    <string name="crash_logs_title">লোকাল ডায়াগনস্টিক্স ও ক্র্যাশ লগ</string>
+
+    <!-- Overlay Strings -->
+    <string name="notif_center_title">নোটিফিকেশন</string>
+    <string name="clear_all">সব মুছুন</string>
+    <string name="no_notifications">কোনো সক্রিয় নোটিফিকেশন নেই</string>
+    <string name="copy_otp">OTP কপি: %1$s</string>
+    <string name="otp_copied">OTP কপি হয়েছে</string>
+    <string name="reply_hint">উত্তর লিখুন...</string>
+    <string name="answer_call">রিসিভ</string>
+    <string name="decline_call">কাটুন</string>
+    <string name="charging_label">চার্জ হচ্ছে</string>
+    <string name="fast_charging_label">ফাস্ট চার্জিং</string>
+    <string name="quick_controls_title">কুইক কন্ট্রোলস</string>
+    <string name="privacy_cam_active">ক্যামেরা চালু</string>
+    <string name="privacy_mic_active">মাইক্রোফোন চালু</string>
+    <string name="privacy_rec_active">স্ক্রিন রেকর্ডিং</string>
+
+    <!-- Customization Sub-pages -->
+    <string name="cust_back">পিছনে যান</string>
+    <string name="cust_browse_hint">উপরের লাইভ প্রিভিউ দেখে নিচের যেকোনো ক্যাটাগরিতে ট্যাপ করে সেটিংস পরিবর্তন করুন।</string>
+    <string name="cust_cat_dimensions_sub">সাধারণ ও বড় আকার, কর্নার রেডিয়াস, কাটআউট X/Y পজিশন</string>
+    <string name="cust_cat_themes_sub">৯টি আইল্যান্ড থিম, কাস্টম কালার, গ্রেডিয়েন্ট বর্ডার ও নিওন গ্লো</string>
+    <string name="cust_cat_motion_sub">অ্যানিমেশন গতি, স্প্রিং বাউন্স, অটো-কোল্যাপ্স, জেসচার ও শর্টকাট</string>
+    <string name="cust_cat_statusbar_sub">অ্যাপ বার/ডিফল্ট বার, নেট স্পিড, ঘড়ি, ১০টি ব্যাটারি থিম, ওয়াই-ফাই ও সিম</string>
+    <string name="cust_cat_backup_sub">সেটিংস ব্যাকআপ, JSON ইমপোর্ট বা ডিফল্ট রিসেট</string>
+    <string name="status_bar_choice_title">অ্যাপের কাস্টম স্ট্যাটাস বার</string>
+    <string name="status_bar_choice_on">চালু: অ্যাপের বার (সময়, ডাউনলোড/আপলোড স্পিড, Wi-Fi, সিম, ব্যাটারি)</string>
+    <string name="status_bar_choice_off">বন্ধ: মোবাইলের ডিফল্ট স্ট্যাটাস বার ব্যবহৃত হচ্ছে</string>
+    <string name="status_bar_mode_app">অ্যাপের বার ব্যবহার</string>
+    <string name="status_bar_mode_system">মোবাইলের ডিফল্ট বার</string>
+    <string name="status_bar_net_speed">ইন্টারনেট স্পিড দেখান (DL / UL)</string>
+    <string name="share_target_convert">Island-এ কনভার্ট / শেল্ফ</string>
+    <string name="qs_tile_hub">আইল্যান্ড টুল-হাব</string>
+    <string name="nav_hub">টুল হাব</string>
+    <string name="nav_settings">সেটিংস</string>
+</resources>

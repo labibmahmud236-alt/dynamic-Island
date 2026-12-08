@@ -1,0 +1,399 @@
+package com.island.dynamic
+
+import com.island.dynamic.core.util.Formatters
+import com.island.dynamic.data.local.prefs.SettingsDataStore
+import com.island.dynamic.domain.model.BatteryIconStyle
+import com.island.dynamic.domain.model.CrestColorPreset
+import com.island.dynamic.domain.model.CrestVisualStyle
+import com.island.dynamic.domain.model.CutoutGeometry
+import com.island.dynamic.domain.model.HubToolId
+import com.island.dynamic.domain.model.IslandSettings
+import com.island.dynamic.domain.model.IslandThemeStyle
+import com.island.dynamic.domain.model.StatusBarBgMode
+import com.island.dynamic.overlay.rendersPercentInside
+import com.island.dynamic.system.cutout.CutoutDetector
+import com.island.dynamic.system.update.AppUpdateManager
+import com.island.dynamic.tools.downloader.AudioFormatPreset
+import com.island.dynamic.tools.downloader.DownloaderUrlUtils
+import com.island.dynamic.tools.downloader.VideoQualityPreset
+import com.island.dynamic.tools.hub.SmallToolsEngine
+import com.island.dynamic.tools.music.ChunkedRangeHttpDataSource
+import com.island.dynamic.tools.music.MusicFormatUtils
+import com.island.dynamic.tools.music.MusicQualityPref
+import com.island.dynamic.tools.music.MusicSearchFilter
+import com.island.dynamic.tools.music.YtMusicClient
+import com.island.dynamic.ui.hub.resolveCrestPalette
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IslandCoreUnitTests {
+
+    @Test
+    fun `otp extractor detects standard and bangla context codes`() {
+        assertEquals(
+            "849201",
+            Formatters.extractOtpCode("bKash", "Your verification OTP is 849201. Do not share.")
+        )
+        assertEquals(
+            "4519",
+            Formatters.extractOtpCode("Alert", "Use security code 4519 to confirm login.")
+        )
+        assertEquals(
+            "778899",
+            Formatters.extractOtpCode("বিকাশ", "আপনার ভেরিফিকেশন কোড 778899।")
+        )
+        assertNull(
+            Formatters.extractOtpCode("Dinner", "Let's meet at 2026 road tonight.")
+        )
+    }
+
+    @Test
+    fun `bangla numeral conversion converts digits when enabled`() {
+        assertEquals("১২:৪৫", Formatters.toBanglaNumeralsIfNeeded("12:45", useBangla = true))
+        assertEquals("৮৫%", Formatters.toBanglaNumeralsIfNeeded("85%", useBangla = true))
+        assertEquals("12:45", Formatters.toBanglaNumeralsIfNeeded("12:45", useBangla = false))
+    }
+
+    @Test
+    fun `dnd schedule handles overnight and daytime ranges correctly`() {
+        // Overnight: 23:00 to 07:00
+        assertTrue(Formatters.isWithinDndSchedule(23 * 60 + 30, 23, 0, 7, 0))
+        assertTrue(Formatters.isWithinDndSchedule(2 * 60 + 15, 23, 0, 7, 0))
+        assertFalse(Formatters.isWithinDndSchedule(14 * 60, 23, 0, 7, 0))
+
+        // Daytime: 09:00 to 17:00
+        assertTrue(Formatters.isWithinDndSchedule(12 * 60, 9, 0, 17, 0))
+        assertFalse(Formatters.isWithinDndSchedule(20 * 60, 9, 0, 17, 0))
+    }
+
+    @Test
+    fun `cutout clamped horizontal positioning keeps off-center hole punch inside screen`() {
+        val leftCornerCutout = CutoutGeometry(
+            hasCutout = true,
+            centerXpx = 90f,
+            topYpx = 18f,
+            widthPx = 80f,
+            heightPx = 80f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            statusBarHeightPx = 96,
+            density = 3f
+        )
+        // Expanded island (900px wide) cannot start at 90 - 450 = -360; must clamp >= padding (24px)
+        val clampedLeft = CutoutDetector.computeClampedLeftX(
+            cutout = leftCornerCutout,
+            islandWidthPx = 900f,
+            offsetXDp = 0f,
+            edgePaddingDp = 8f
+        )
+        assertEquals(24, clampedLeft)
+
+        // Centered cutout with small pill stays centered
+        val centerCutout = leftCornerCutout.copy(centerXpx = 540f)
+        val centeredLeft = CutoutDetector.computeClampedLeftX(
+            cutout = centerCutout,
+            islandWidthPx = 300f,
+            offsetXDp = 0f
+        )
+        assertEquals(390, centeredLeft)
+    }
+
+    @Test
+    fun `settings json serialization round trip preserves customization`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val original = IslandSettings(
+            idleWidthDp = 128f,
+            themeStyle = IslandThemeStyle.GRADIENT_STROKE,
+            batteryIconStyle = BatteryIconStyle.HYPEROS_CAPSULE,
+            statusBarBgMode = StatusBarBgMode.AUTO,
+            useBanglaNumerals = true,
+            ignoredKeywords = listOf("promo", "sale")
+        )
+        val encoded = json.encodeToString(original)
+        val decoded = json.decodeFromString<IslandSettings>(encoded)
+        assertEquals(original, decoded)
+    }
+
+    @Test
+    fun `battery icon themes distinguish inside vs outside percentage rendering`() {
+        assertTrue(BatteryIconStyle.IPHONE_PILL.rendersPercentInside())
+        assertTrue(BatteryIconStyle.HYPEROS_CAPSULE.rendersPercentInside())
+        assertTrue(BatteryIconStyle.MINIMAL_BADGE.rendersPercentInside())
+        assertFalse(BatteryIconStyle.IOS_CLASSIC.rendersPercentInside())
+        assertFalse(BatteryIconStyle.RING_GAUGE.rendersPercentInside())
+        assertEquals(10, BatteryIconStyle.entries.size)
+    }
+
+    @Test
+    fun `default status bar auto-covers screen color and legacy settings migrate to v3`() {
+        val defaults = IslandSettings()
+        assertEquals(StatusBarBgMode.AUTO, defaults.statusBarBgMode)
+        assertEquals(SettingsDataStore.CURRENT_SETTINGS_REVISION, defaults.settingsRevision)
+
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val v2Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","settingsRevision":2}"""
+        val decoded = json.decodeFromString<IslandSettings>(v2Raw)
+        val (migrated, changed) = SettingsDataStore.migrateLegacySettingsIfNeeded(v2Raw, decoded)
+        assertTrue(changed)
+        assertEquals(StatusBarBgMode.AUTO, migrated.statusBarBgMode)
+        assertEquals(SettingsDataStore.CURRENT_SETTINGS_REVISION, migrated.settingsRevision)
+
+        val v3Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","settingsRevision":3}"""
+        val v3Decoded = json.decodeFromString<IslandSettings>(v3Raw)
+        val (kept, keptChanged) = SettingsDataStore.migrateLegacySettingsIfNeeded(v3Raw, v3Decoded)
+        assertFalse(keptChanged)
+        assertEquals(StatusBarBgMode.TRANSPARENT, kept.statusBarBgMode)
+    }
+
+    @Test
+    fun `network speed formatter renders bytes kb mb and bangla numerals accurately`() {
+        assertEquals("0 B/s", Formatters.formatNetworkSpeed(0L, useBanglaNumerals = false))
+        assertEquals("13.1 KB/s", Formatters.formatNetworkSpeed(13_414L, useBanglaNumerals = false))
+        assertEquals("400 KB/s", Formatters.formatNetworkSpeed(409_600L, useBanglaNumerals = false))
+        assertEquals("2.5 MB/s", Formatters.formatNetworkSpeed(2_621_440L, useBanglaNumerals = false))
+        assertEquals("১৩.১ KB/s", Formatters.formatNetworkSpeed(13_414L, useBanglaNumerals = true))
+    }
+
+    @Test
+    fun `cutout topY supports smooth negative upward nudge down to zero edge`() {
+        val cutout = CutoutGeometry(
+            hasCutout = true,
+            centerXpx = 540f,
+            topYpx = 24f,
+            widthPx = 90f,
+            heightPx = 72f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            statusBarHeightPx = 96,
+            density = 3f
+        )
+        val neutralY = CutoutDetector.computeTopY(cutout, islandHeightPx = 90f, topMarginDp = 6f, offsetYDp = 0f)
+        val nudgedUpY = CutoutDetector.computeTopY(cutout, islandHeightPx = 90f, topMarginDp = 6f, offsetYDp = -5f)
+        val clampedZeroY = CutoutDetector.computeTopY(cutout, islandHeightPx = 90f, topMarginDp = 6f, offsetYDp = -40f)
+        assertTrue(nudgedUpY < neutralY)
+        assertEquals(0, clampedZeroY)
+    }
+
+    @Test
+    fun `legacy NOTICES_CALENDAR json migrates cleanly into separate CALENDAR and NOTICES tools`() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
+        val legacyRaw = """{"enabledToolsOrder":["OVERVIEW","NOTICES_CALENDAR","FILES_CONVERTER"],"settingsRevision":3}"""
+        val sanitized = SettingsDataStore.sanitizeLegacyEnums(legacyRaw)
+        val decoded = json.decodeFromString<IslandSettings>(sanitized)
+        val (migrated, changed) = SettingsDataStore.migrateLegacySettingsIfNeeded(sanitized, decoded)
+        assertTrue(HubToolId.CALENDAR in migrated.enabledToolsOrder)
+        assertTrue(HubToolId.NOTICES in migrated.enabledToolsOrder)
+        assertFalse(changed)
+    }
+
+    @Test
+    fun `calc engine evaluates natural language math units time and percentages`() {
+        assertEquals("300", SmallToolsEngine.evaluateCalcLine("20% of 1500"))
+        assertEquals("15:15", SmallToolsEngine.evaluateCalcLine("14:30 + 45m"))
+        assertEquals("12", SmallToolsEngine.evaluateCalcLine("sqrt(144)"))
+        assertEquals("212 °F", SmallToolsEngine.evaluateCalcLine("100 c to f"))
+        val kmToMiles = SmallToolsEngine.evaluateCalcLine("5 km in miles")
+        assertTrue(kmToMiles != null && kmToMiles.startsWith("3.106") && kmToMiles.endsWith("mi"))
+        assertEquals("345", SmallToolsEngine.evaluateCalcLine("(250 + 50) * 1.15"))
+    }
+
+    @Test
+    fun `crest theme palette resolves dark pure black light and material corner radius`() {
+        val slate = resolveCrestPalette(IslandSettings())
+        assertFalse(slate.isLight)
+        assertEquals(14, slate.cardCornerDp)
+
+        val pure = resolveCrestPalette(IslandSettings(hubPureBlack = true))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), pure.bg)
+
+        val lightMat = resolveCrestPalette(
+            IslandSettings(
+                hubColorPreset = CrestColorPreset.GITHUB_LIGHT,
+                hubStyleMode = CrestVisualStyle.MATERIAL
+            )
+        )
+        assertTrue(lightMat.isLight)
+        assertTrue(lightMat.isMaterial)
+        assertEquals(20, lightMat.cardCornerDp)
+    }
+
+    @Test
+    fun `downloader url utils extract links detect platforms and expose quality presets`() {
+        assertTrue(HubToolId.VIDEO_DOWNLOADER in HubToolId.defaultEnabledList())
+
+        val ytUrl = DownloaderUrlUtils.extractFirstUrl("Watch this cool video: https://youtu.be/dQw4w9WgXcQ?si=abc")
+        assertEquals("https://youtu.be/dQw4w9WgXcQ?si=abc", ytUrl)
+        assertTrue(DownloaderUrlUtils.isValidHttpUrl(ytUrl))
+        assertEquals("YouTube", DownloaderUrlUtils.detectPlatformLabel(ytUrl))
+
+        val bareDomain = DownloaderUrlUtils.extractFirstUrl("www.tiktok.com/@user/video/123456")
+        assertEquals("https://www.tiktok.com/@user/video/123456", bareDomain)
+        assertEquals("TikTok", DownloaderUrlUtils.detectPlatformLabel(bareDomain))
+
+        assertEquals("Instagram", DownloaderUrlUtils.detectPlatformLabel("https://www.instagram.com/reel/C12345/"))
+        assertEquals("Facebook", DownloaderUrlUtils.detectPlatformLabel("https://fb.watch/xyz987/"))
+        assertEquals("Pinterest", DownloaderUrlUtils.detectPlatformLabel("https://pin.it/abc123"))
+
+        assertFalse(DownloaderUrlUtils.isValidHttpUrl("not a url"))
+        assertEquals("bv*[height<=1080]+ba/b[height<=1080]/b", VideoQualityPreset.P1080.formatSelector)
+        assertEquals("mp3", AudioFormatPreset.MP3_320.ytDlpCodec)
+        assertEquals("320K", AudioFormatPreset.MP3_320.qualityArg)
+    }
+
+    @Test
+    fun `online music utils parse durations thumbnails and synced lrc lyrics`() {
+        assertTrue(HubToolId.MUSIC_STREAMER in HubToolId.defaultEnabledList())
+        assertTrue(HubToolId.NOW_PLAYING in HubToolId.defaultEnabledList())
+
+        assertEquals(239_000L, MusicFormatUtils.parseDurationToMs("3:59"))
+        assertEquals(3_665_000L, MusicFormatUtils.parseDurationToMs("1:01:05"))
+        assertEquals("3:59", MusicFormatUtils.formatMs(239_000L))
+        assertEquals("1:01:05", MusicFormatUtils.formatMs(3_665_000L))
+
+        val upgraded = MusicFormatUtils.upgradeThumbnailUrl(
+            "https://lh3.googleusercontent.com/abc=w120-h120-l90-rj",
+            "WOcJMtfOl2Y"
+        )
+        assertTrue(upgraded.contains("=w544-h544-l90-rj"))
+        assertEquals(
+            "https://i.ytimg.com/vi/WOcJMtfOl2Y/hqdefault.jpg",
+            MusicFormatUtils.upgradeThumbnailUrl("", "WOcJMtfOl2Y")
+        )
+
+        val lrc = """
+            [00:12.50]First line of song
+            [00:25.00]Second chorus line
+            [01:02.10]Final verse
+        """.trimIndent()
+        val parsed = MusicFormatUtils.parseLrcLyrics(lrc)
+        assertEquals(3, parsed.size)
+        assertEquals(12_500L, parsed[0].timeMs)
+        assertEquals("Second chorus line", parsed[1].text)
+        assertEquals(0, MusicFormatUtils.activeLyricIndex(parsed, 15_000L))
+        assertEquals(1, MusicFormatUtils.activeLyricIndex(parsed, 30_000L))
+        assertEquals(2, MusicFormatUtils.activeLyricIndex(parsed, 70_000L))
+    }
+
+    @Test
+    fun `yt music innerTube parsers extract search tracks radio queue and quality audio formats`() {
+        val searchJson = """
+            {
+              "contents": {
+                "musicShelfRenderer": {
+                  "contents": [
+                    {
+                      "musicResponsiveListItemRenderer": {
+                        "playlistItemData": { "videoId": "WOcJMtfOl2Y" },
+                        "flexColumns": [
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "ঐ খুঁটিহীন নীল আকাশ" } ] } } },
+                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "i Studio" }, { "text": " • " }, { "text": "3:59" } ] } } }
+                        ],
+                        "thumbnail": {
+                          "musicThumbnailRenderer": {
+                            "thumbnail": { "thumbnails": [ { "url": "https://yt3.googleusercontent.com/img=w120-h120-l90-rj" } ] }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedSearch = YtMusicClient.parseSearchResponse(searchJson, MusicSearchFilter.SONGS)
+        assertEquals(1, parsedSearch.tracks.size)
+        assertEquals("WOcJMtfOl2Y", parsedSearch.tracks[0].videoId)
+        assertEquals("ঐ খুঁটিহীন নীল আকাশ", parsedSearch.tracks[0].title)
+        assertEquals("i Studio", parsedSearch.tracks[0].artist)
+        assertEquals(239_000L, parsedSearch.tracks[0].durationMs)
+
+        val playerJson = JSONObject(
+            """
+            {
+              "videoDetails": { "lengthSeconds": "240" },
+              "streamingData": {
+                "expiresInSeconds": "21540",
+                "adaptiveFormats": [
+                  { "mimeType": "audio/webm; codecs=\"opus\"", "averageBitrate": 58000, "url": "https://audio.example/low" },
+                  { "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "averageBitrate": 128000, "url": "https://audio.example/med" },
+                  { "mimeType": "audio/webm; codecs=\"opus\"", "averageBitrate": 162000, "contentLength": "5798563", "url": "https://audio.example/high" }
+                ]
+              }
+            }
+            """.trimIndent()
+        )
+        val high = YtMusicClient.selectBestAudioFormat(playerJson, "WOcJMtfOl2Y", MusicQualityPref.AUTO_HIGH, "UA", "VISIONOS")
+        val med = YtMusicClient.selectBestAudioFormat(playerJson, "WOcJMtfOl2Y", MusicQualityPref.MEDIUM, "UA", "VISIONOS")
+        val low = YtMusicClient.selectBestAudioFormat(playerJson, "WOcJMtfOl2Y", MusicQualityPref.DATA_SAVER, "UA", "VISIONOS")
+        assertEquals("https://audio.example/high", high?.audioUrl)
+        assertEquals(5798563L, high?.contentLength)
+        assertEquals("https://audio.example/med", med?.audioUrl)
+        assertEquals("https://audio.example/low", low?.audioUrl)
+        assertEquals(5798563L, ChunkedRangeHttpDataSource.parseTotalFromContentRange("bytes 0-524287/5798563"))
+        assertEquals(-1L, ChunkedRangeHttpDataSource.parseTotalFromContentRange("bytes 0-524287/*"))
+    }
+
+    @Test
+    fun `github app updater compares semver and parses api web and manifest releases`() {
+        assertTrue(AppUpdateManager.isVersionNewer("v1.0.1", 0, "1.0.0", 1))
+        assertTrue(AppUpdateManager.isVersionNewer("1.10.0", 0, "1.2.9", 1))
+        assertTrue(AppUpdateManager.isVersionNewer("1.0.0", 2, "1.0.0", 1))
+        assertFalse(AppUpdateManager.isVersionNewer("v1.0.0", 1, "1.0.0", 1))
+        assertFalse(AppUpdateManager.isVersionNewer("0.9.9", 0, "1.0.0", 1))
+
+        val apiJson = """
+            {
+              "tag_name": "v1.2.0",
+              "name": "Dynamic Island v1.2.0",
+              "body": "Added new features",
+              "draft": false,
+              "html_url": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.2.0",
+              "assets": [
+                {
+                  "name": "DynamicIsland-v1.2.0-release.apk",
+                  "size": 150000000,
+                  "browser_download_url": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.2.0/DynamicIsland-v1.2.0-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedApi = AppUpdateManager.parseGitHubReleaseApiJson(apiJson)
+        assertEquals("1.2.0", parsedApi?.versionName)
+        assertEquals(150000000L, parsedApi?.apkSizeBytes)
+        assertTrue(parsedApi?.apkUrl?.endsWith(".apk") == true)
+
+        val expandedHtml = """
+            <a href="/labibmahmud236-alt/dynamic-Island/releases/download/v1.2.0/DynamicIsland-v1.2.0-release.apk">APK</a>
+        """.trimIndent()
+        val parsedWeb = AppUpdateManager.parseGitHubExpandedAssetsHtml("v1.2.0", expandedHtml)
+        assertEquals("1.2.0", parsedWeb?.versionName)
+        assertEquals(
+            "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.2.0/DynamicIsland-v1.2.0-release.apk",
+            parsedWeb?.apkUrl
+        )
+
+        val manifestJson = """
+            {
+              "tagName": "v1.3.0",
+              "versionName": "1.3.0",
+              "versionCode": 4,
+              "releaseTitle": "Release 1.3",
+              "changelog": "Faster music streaming",
+              "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.3.0/app.apk",
+              "apkSizeBytes": 145000000
+            }
+        """.trimIndent()
+        val parsedManifest = AppUpdateManager.parseUpdateManifestJson(manifestJson)
+        assertEquals("1.3.0", parsedManifest?.versionName)
+        assertEquals(4, parsedManifest?.versionCode)
+
+        val highest = AppUpdateManager.selectHighestRelease(listOfNotNull(parsedApi, parsedWeb, parsedManifest))
+        assertEquals("1.3.0", highest?.versionName)
+    }
+}

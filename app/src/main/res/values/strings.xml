@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dynamic Island</string>
+    <string name="accessibility_service_label">Dynamic Island Overlay &amp; Status Bar</string>
+    <string name="accessibility_service_description">Draws the Dynamic Island and clean custom status bar over the top camera cutout area, detects fullscreen apps and landscape keyboard to auto-hide, and enables the optional Lock Screen gesture. No screen text or personal data is collected.</string>
+    <string name="notification_listener_label">Dynamic Island Notifications &amp; Media</string>
+
+    <string name="fgs_channel_name">Dynamic Island Service</string>
+    <string name="fgs_channel_desc">Keeps the Dynamic Island overlay and live activity monitors active.</string>
+    <string name="fgs_notification_title">Dynamic Island is active</string>
+    <string name="fgs_notification_text">Rendering around camera cutout • Tap to open settings</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_dashboard">Home</string>
+    <string name="nav_customize">Customize</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_advanced">History &amp; Pro</string>
+    <string name="nav_setup">Setup</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_title">Dynamic Island</string>
+    <string name="service_status_running">Island Active</string>
+    <string name="service_status_stopped">Island Paused</string>
+    <string name="service_toggle_desc">Enable overlay &amp; live activities</string>
+    <string name="permission_health_title">Permission Health</string>
+    <string name="open_wizard_btn">Guided Setup Wizard</string>
+    <string name="test_sandbox_title">Test Island Sandbox</string>
+    <string name="test_fake_notif">Fake Notification</string>
+    <string name="test_fake_otp">Fake OTP SMS</string>
+    <string name="test_fake_music">Fake Music</string>
+    <string name="test_fake_call">Fake Call</string>
+    <string name="test_fake_charging">Fake Charging</string>
+    <string name="test_fake_nav">Fake Maps Nav</string>
+    <string name="test_fake_ride">Fake Ride ETA</string>
+    <string name="test_clear_all">Clear Demo States</string>
+    <string name="quick_tutorial_title">Gesture Quick Guide</string>
+    <string name="quick_tutorial_body">• Tap pill: Expand active activity or open Notification Center\n• Long-press pill: Expanded controls\n• Swipe down: Quick Controls panel\n• Swipe left/right: Dismiss or switch activities\n• Double-tap: Custom shortcut (Lock, Flashlight, App)</string>
+
+    <!-- Permissions & Onboarding -->
+    <string name="onboarding_title">Setup Wizard</string>
+    <string name="onboarding_subtitle">Grant each permission below for the complete iPhone-style Dynamic Island experience. All data stays 100% offline on your phone.</string>
+    <string name="perm_granted">Granted</string>
+    <string name="perm_missing">Action Needed</string>
+    <string name="perm_grant_btn">Grant</string>
+    <string name="perm_overlay_title">Display Over Other Apps</string>
+    <string name="perm_overlay_desc">Required to draw the pill around your front camera cutout on top of all apps.</string>
+    <string name="perm_accessibility_title">Accessibility Service</string>
+    <string name="perm_accessibility_desc">Allows drawing over the status bar cleanly (TYPE_ACCESSIBILITY_OVERLAY), auto-hiding in fullscreen videos/games, and lock-screen gesture.</string>
+    <string name="perm_notif_listener_title">Notification Access</string>
+    <string name="perm_notif_listener_desc">Captures incoming notifications, inline chat replies, OTP detection, and active media sessions.</string>
+    <string name="perm_post_notif_title">Post Notifications (Android 13+)</string>
+    <string name="perm_post_notif_desc">Required to display the low-priority persistent service notification.</string>
+    <string name="perm_phone_title">Phone &amp; Call Controls</string>
+    <string name="perm_phone_desc">Detects dual-SIM signal bars and enables Answer/Decline buttons on incoming calls.</string>
+    <string name="perm_bluetooth_title">Bluetooth Connect (Android 12+)</string>
+    <string name="perm_bluetooth_desc">Shows connected earbuds name and battery level in the island.</string>
+    <string name="perm_write_settings_title">Modify System Settings</string>
+    <string name="perm_write_settings_desc">Optional: enables Quick Controls brightness slider and auto-rotate toggle.</string>
+    <string name="perm_dnd_title">Do Not Disturb Access</string>
+    <string name="perm_dnd_desc">Optional: enables Silent/DND toggle inside Quick Controls.</string>
+    <string name="perm_battery_title">Ignore Battery Optimization</string>
+    <string name="perm_battery_desc">Prevents Android from killing the island service in the background.</string>
+    <string name="oem_guide_title">OEM Autostart &amp; Background Tips</string>
+
+    <!-- Customization -->
+    <string name="customize_title">Appearance &amp; Behavior</string>
+    <string name="live_preview_label">LIVE INTERACTIVE PREVIEW</string>
+    <string name="section_dimensions">Dimensions &amp; Cutout Position</string>
+    <string name="idle_width">Idle Width</string>
+    <string name="idle_height">Idle Height</string>
+    <string name="expanded_width">Expanded Width</string>
+    <string name="expanded_height">Expanded Height</string>
+    <string name="corner_radius">Corner Radius</string>
+    <string name="offset_x">Horizontal Offset (X)</string>
+    <string name="offset_y">Vertical Offset (Y)</string>
+    <string name="top_margin">Top Margin</string>
+    <string name="section_themes">Island Themes</string>
+    <string name="section_motion">Animation &amp; Interaction</string>
+    <string name="anim_speed">Animation Speed</string>
+    <string name="spring_bounciness">Spring Bounciness</string>
+    <string name="auto_collapse">Auto-Collapse Timeout</string>
+    <string name="font_size_scale">Font Scale</string>
+    <string name="haptic_feedback">Haptic Feedback</string>
+    <string name="privacy_hide_content">Hide Notification Content (Privacy)</string>
+    <string name="hide_system_heads_up">Attempt to Suppress System Heads-Up</string>
+    <string name="show_on_lock_screen">Show on Lock Screen / AOD</string>
+    <string name="landscape_behavior">Landscape Mode Behavior</string>
+    <string name="double_tap_action">Double-Tap Gesture</string>
+    <string name="quick_shortcut_app">Quick Controls App Shortcut</string>
+    <string name="section_status_bar">Custom Status Bar</string>
+    <string name="status_bar_enabled">Enable Custom Status Bar</string>
+    <string name="status_bar_battery_icon">Show Battery Icon</string>
+    <string name="status_bar_battery_pct">Show Battery %</string>
+    <string name="status_bar_battery_theme">Battery &amp; Charger Icon Theme</string>
+    <string name="status_bar_bg_mode">Bar Background Blending</string>
+    <string name="status_bar_wifi">Show Wi-Fi Icon</string>
+    <string name="status_bar_sim">Show SIM Signal (Dual-SIM)</string>
+    <string name="status_bar_autohide_fs">Auto-Hide in Fullscreen Apps/Games</string>
+    <string name="status_bar_autohide_kbd">Auto-Hide in Landscape Keyboard</string>
+    <string name="section_backup">Backup &amp; Restore</string>
+    <string name="export_settings">Export JSON</string>
+    <string name="import_settings">Import JSON</string>
+    <string name="reset_defaults">Reset to Defaults</string>
+
+    <!-- Apps & Filters -->
+    <string name="apps_title">Per-App Rules &amp; Filters</string>
+    <string name="search_apps_hint">Search installed apps...</string>
+    <string name="dnd_schedule_title">Island Quiet Hours (DND Schedule)</string>
+    <string name="keyword_filter_title">Ignored Keyword Filter</string>
+    <string name="quick_replies_title">Quick Reply Templates</string>
+
+    <!-- History & Advanced -->
+    <string name="advanced_title">History &amp; Pro Tools</string>
+    <string name="notif_history_title">Notification History</string>
+    <string name="clear_history">Clear History</string>
+    <string name="advanced_statusbar_title">Advanced Mode: Real System Icon Hiding</string>
+    <string name="language_settings_title">Language &amp; Numerals</string>
+    <string name="bangla_numerals_toggle">Use Bangla Numerals (০-৯)</string>
+    <string name="live_activity_api_title">External Live Activity API (AIDL / Intent)</string>
+    <string name="crash_logs_title">Local Diagnostics &amp; Crash Logs</string>
+
+    <!-- Overlay Strings -->
+    <string name="notif_center_title">Notifications</string>
+    <string name="clear_all">Clear All</string>
+    <string name="no_notifications">No active notifications</string>
+    <string name="copy_otp">Copy OTP: %1$s</string>
+    <string name="otp_copied">OTP copied</string>
+    <string name="reply_hint">Type a reply...</string>
+    <string name="answer_call">Answer</string>
+    <string name="decline_call">Decline</string>
+    <string name="charging_label">Charging</string>
+    <string name="fast_charging_label">Fast Charging</string>
+    <string name="quick_controls_title">Quick Controls</string>
+    <string name="privacy_cam_active">Camera in use</string>
+    <string name="privacy_mic_active">Microphone in use</string>
+    <string name="privacy_rec_active">Screen recording</string>
+
+    <!-- Customization Sub-pages -->
+    <string name="cust_back">Back</string>
+    <string name="cust_browse_hint">Choose a category below to customize settings while watching the live preview above.</string>
+    <string name="cust_cat_dimensions_sub">Idle &amp; expanded size, corner radius, cutout X/Y offset</string>
+    <string name="cust_cat_themes_sub">9 island visual styles, custom colors, gradients &amp; neon glow</string>
+    <string name="cust_cat_motion_sub">Animation speed, spring bounce, auto-collapse, gestures &amp; shortcuts</string>
+    <string name="cust_cat_statusbar_sub">App bar vs phone bar, speed indicator, clock, 10 battery styles</string>
+    <string name="cust_cat_backup_sub">Export, import JSON settings backup or reset all defaults</string>
+    <string name="status_bar_choice_title">App Custom Status Bar</string>
+    <string name="status_bar_choice_on">Active: Showing App Bar (clock, DL/UL speed, Wi-Fi, SIM, battery)</string>
+    <string name="status_bar_choice_off">Off: Using your phone\'s default status bar</string>
+    <string name="status_bar_mode_app">Use App Bar</string>
+    <string name="status_bar_mode_system">Use Phone Default Bar</string>
+    <string name="status_bar_net_speed">Internet Speed Indicator (DL / UL)</string>
+    <string name="share_target_convert">Convert / Save with Island</string>
+    <string name="qs_tile_hub">Island Tool-Hub</string>
+    <string name="nav_hub">Hub</string>
+    <string name="nav_settings">Settings</string>
+</resources>

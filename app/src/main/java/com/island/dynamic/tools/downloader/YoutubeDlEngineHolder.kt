@@ -1,0 +1,132 @@
+package com.island.dynamic.tools.downloader
+
+import android.content.Context
+import android.util.Log
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+
+data class YtDlpAudioResult(
+    val url: String,
+    val mimeType: String,
+    val bitrateKbps: Int,
+    val userAgent: String,
+    val durationMs: Long
+)
+
+/**
+ * Owns embedded Python + yt-dlp + FFmpeg + QuickJS initialization from packaged AARs/raw resources.
+ */
+object YoutubeDlEngineHolder {
+
+    @Volatile
+    var isReady: Boolean = false
+        private set
+
+    @Volatile
+    var version: String = ""
+        private set
+
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    @Synchronized
+    fun ensureInitialized(context: Context): Boolean {
+        if (isReady) return true
+        val app = context.applicationContext
+        return try {
+            val t0 = System.currentTimeMillis()
+            val ytdl = YoutubeDL.getInstance()
+            ytdl.init(app)
+            FFmpeg.getInstance().init(app)
+            isReady = true
+            lastError = null
+            version = runCatching { ytdl.version(app).orEmpty() }.getOrDefault("")
+            Log.i("IslandDownloader", "yt-dlp initialized in ${System.currentTimeMillis() - t0}ms (v$version)")
+            true
+        } catch (t: Throwable) {
+            lastError = readableError(t)
+            Log.e("IslandDownloader", "yt-dlp engine init failed", t)
+            false
+        }
+    }
+
+    @Synchronized
+    fun updateEngine(context: Context): Result<String> = runCatching {
+        val app = context.applicationContext
+        if (!ensureInitialized(app)) {
+            throw IllegalStateException(lastError ?: "Engine initialization failed")
+        }
+        val status = YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE)
+        version = runCatching { YoutubeDL.getInstance().version(app).orEmpty() }.getOrDefault(version)
+        "Updated ($status) • v$version"
+    }
+
+    fun fetchPreview(context: Context, url: String): Result<VideoUrlPreview> = runCatching {
+        val app = context.applicationContext
+        if (!ensureInitialized(app)) {
+            throw IllegalStateException(lastError ?: "Engine initialization failed")
+        }
+        val info = YoutubeDL.getInstance().getInfo(url)
+        VideoUrlPreview(
+            url = url,
+            title = info.title?.takeIf { it.isNotBlank() } ?: "Media Video",
+            uploader = info.uploader?.takeIf { it.isNotBlank() } ?: DownloaderUrlUtils.detectPlatformLabel(url),
+            durationSec = info.duration.toLong().coerceAtLeast(0L),
+            extractor = info.extractorKey?.takeIf { it.isNotBlank() } ?: DownloaderUrlUtils.detectPlatformLabel(url)
+        )
+    }
+
+    /**
+     * Tier-3 bulletproof fallback audio stream extractor powered by embedded yt-dlp + QuickJS.
+     */
+    fun resolveAudioStream(context: Context, videoId: String): Result<YtDlpAudioResult> = runCatching {
+        val app = context.applicationContext
+        if (!ensureInitialized(app)) {
+            throw IllegalStateException(lastError ?: "yt-dlp engine init failed")
+        }
+        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
+            addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
+            addOption("--no-playlist")
+            addOption("--no-warnings")
+        }
+        val info = YoutubeDL.getInstance().getInfo(request)
+        val audioFormats = info.formats.orEmpty()
+            .filter { fmt ->
+                !fmt.url.isNullOrBlank() &&
+                    (fmt.vcodec.isNullOrBlank() || fmt.vcodec.equals("none", ignoreCase = true)) &&
+                    !fmt.acodec.equals("none", ignoreCase = true)
+            }
+            .sortedByDescending { it.abr.coerceAtLeast(it.tbr) }
+
+        val chosen = audioFormats.firstOrNull()
+        val directUrl = chosen?.url?.takeIf { it.isNotBlank() }
+            ?: info.url?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("No playable audio URL returned by yt-dlp")
+        val ext = (chosen?.ext ?: info.ext ?: "m4a").lowercase()
+        val mime = when (ext) {
+            "webm", "opus" -> "audio/webm"
+            "mp3" -> "audio/mpeg"
+            else -> "audio/mp4"
+        }
+        val ua = info.httpHeaders?.entries
+            ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value
+            ?: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+        val bitrate = (chosen?.abr ?: chosen?.tbr ?: 128).coerceAtLeast(64)
+        YtDlpAudioResult(
+            url = directUrl,
+            mimeType = mime,
+            bitrateKbps = bitrate,
+            userAgent = ua,
+            durationMs = info.duration.toLong().coerceAtLeast(0L) * 1000L
+        )
+    }
+
+    fun readableError(t: Throwable?): String {
+        if (t == null) return "Unknown error"
+        val msg = t.message?.trim()
+        return if (msg.isNullOrEmpty()) t.javaClass.simpleName else msg
+    }
+}
