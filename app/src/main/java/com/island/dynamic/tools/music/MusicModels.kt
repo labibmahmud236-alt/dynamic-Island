@@ -308,3 +308,91 @@ object MusicFormatUtils {
         return idx
     }
 }
+
+/**
+ * Pure deterministic queue & serial-order navigator for Island Music.
+ * Guarantees strict sequential progression (1 -> 2 -> 3 -> ... and 3 -> 2 -> 1)
+ * without random index jumps when Next / Previous are pressed.
+ */
+object MusicQueueNavigator {
+    fun buildSerialQueue(
+        track: MusicTrack,
+        contextQueue: List<MusicTrack>,
+        existingQueue: List<MusicTrack>
+    ): Pair<List<MusicTrack>, Int> {
+        val queue = if (contextQueue.isNotEmpty()) {
+            val deduped = contextQueue.distinctBy { it.videoId }
+            if (deduped.any { it.videoId == track.videoId }) {
+                deduped
+            } else {
+                listOf(track) + deduped
+            }
+        } else {
+            val dedupedExisting = existingQueue.distinctBy { it.videoId }
+            if (dedupedExisting.any { it.videoId == track.videoId }) {
+                dedupedExisting
+            } else {
+                listOf(track) + dedupedExisting.take(40)
+            }
+        }
+        val idx = queue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
+        return queue to idx
+    }
+
+    fun computeNextIndex(
+        currentIndex: Int,
+        queueSize: Int,
+        repeatMode: MusicRepeatMode,
+        autoAdvanced: Boolean = false
+    ): Int {
+        if (queueSize <= 0) return -1
+        if (autoAdvanced && repeatMode == MusicRepeatMode.ONE && currentIndex in 0 until queueSize) {
+            return currentIndex
+        }
+        return when {
+            currentIndex + 1 < queueSize -> currentIndex + 1
+            repeatMode == MusicRepeatMode.ALL -> 0
+            else -> -1
+        }
+    }
+
+    fun computePreviousIndex(
+        currentIndex: Int,
+        queueSize: Int,
+        repeatMode: MusicRepeatMode
+    ): Int {
+        if (queueSize <= 0) return -1
+        return when {
+            currentIndex > 0 -> currentIndex - 1
+            repeatMode == MusicRepeatMode.ALL -> queueSize - 1
+            else -> 0
+        }
+    }
+
+    fun buildShuffledQueueKeepingCurrent(
+        queue: List<MusicTrack>,
+        currentIndex: Int,
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): Pair<List<MusicTrack>, Int> {
+        if (queue.size <= 1) return queue to currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        val safeIdx = currentIndex.coerceIn(0, queue.lastIndex)
+        val current = queue[safeIdx]
+        val rest = queue.filterIndexed { index, _ -> index != safeIdx }.shuffled(random)
+        return (listOf(current) + rest) to 0
+    }
+
+    fun restoreSerialQueue(
+        serialBackup: List<MusicTrack>,
+        activeQueue: List<MusicTrack>,
+        currentVideoId: String?
+    ): Pair<List<MusicTrack>, Int> {
+        val base = serialBackup.ifEmpty { activeQueue }.distinctBy { it.videoId }
+        val baseIds = base.mapTo(HashSet()) { it.videoId }
+        val extras = activeQueue.filter { it.videoId !in baseIds }
+        val restored = (base + extras).distinctBy { it.videoId }
+        val idx = if (currentVideoId != null) {
+            restored.indexOfFirst { it.videoId == currentVideoId }.coerceAtLeast(0)
+        } else 0
+        return restored to idx
+    }
+}

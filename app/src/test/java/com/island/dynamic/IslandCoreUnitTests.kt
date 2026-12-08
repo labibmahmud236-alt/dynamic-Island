@@ -7,9 +7,13 @@ import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.CutoutGeometry
 import com.island.dynamic.domain.model.HubToolId
+import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandSettings
 import com.island.dynamic.domain.model.IslandThemeStyle
+import com.island.dynamic.domain.model.IslandUiState
+import com.island.dynamic.domain.model.LiveActivityItem
 import com.island.dynamic.domain.model.StatusBarBgMode
+import com.island.dynamic.overlay.computeTargetIslandBoxSize
 import com.island.dynamic.overlay.rendersPercentInside
 import com.island.dynamic.system.cutout.CutoutDetector
 import com.island.dynamic.system.update.AppUpdateManager
@@ -20,7 +24,10 @@ import com.island.dynamic.tools.hub.SmallToolsEngine
 import com.island.dynamic.tools.music.ChunkedRangeHttpDataSource
 import com.island.dynamic.tools.music.MusicFormatUtils
 import com.island.dynamic.tools.music.MusicQualityPref
+import com.island.dynamic.tools.music.MusicQueueNavigator
+import com.island.dynamic.tools.music.MusicRepeatMode
 import com.island.dynamic.tools.music.MusicSearchFilter
+import com.island.dynamic.tools.music.MusicTrack
 import com.island.dynamic.tools.music.MusicUrlParser
 import com.island.dynamic.tools.music.YtMusicClient
 import com.island.dynamic.ui.hub.resolveCrestPalette
@@ -441,5 +448,179 @@ class IslandCoreUnitTests {
 
         val plHeaderJson = JSONObject("""{"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"My Bangla Gojol Mix"}]}}}}""")
         assertEquals("My Bangla Gojol Mix", YtMusicClient.parsePlaylistHeaderTitle(plHeaderJson))
+    }
+
+    @Test
+    fun `music queue navigator advances and reverses in strict serial order and restores order after shuffle`() {
+        val tenTracks = (1..10).map { i -> MusicTrack(videoId = "vid_$i", title = "Song #$i") }
+        val (queue, startIdx) = MusicQueueNavigator.buildSerialQueue(
+            track = tenTracks.first(),
+            contextQueue = tenTracks,
+            existingQueue = emptyList()
+        )
+        assertEquals(10, queue.size)
+        assertEquals(0, startIdx)
+
+        // Pressing Next walks strictly 1 -> 2 -> 3 -> ... -> 10
+        var idx = startIdx
+        for (expected in 1..9) {
+            idx = MusicQueueNavigator.computeNextIndex(idx, queue.size, MusicRepeatMode.OFF, autoAdvanced = false)
+            assertEquals(expected, idx)
+            assertEquals("vid_${expected + 1}", queue[idx].videoId)
+        }
+        assertEquals(-1, MusicQueueNavigator.computeNextIndex(9, queue.size, MusicRepeatMode.OFF, autoAdvanced = false))
+        assertEquals(0, MusicQueueNavigator.computeNextIndex(9, queue.size, MusicRepeatMode.ALL, autoAdvanced = false))
+
+        // Repeat One stays on same song only on auto-advance, manual Next still moves serially
+        assertEquals(3, MusicQueueNavigator.computeNextIndex(3, queue.size, MusicRepeatMode.ONE, autoAdvanced = true))
+        assertEquals(4, MusicQueueNavigator.computeNextIndex(3, queue.size, MusicRepeatMode.ONE, autoAdvanced = false))
+
+        // Pressing Previous walks strictly 10 -> 9 -> ... -> 1
+        idx = 9
+        for (expected in 8 downTo 0) {
+            idx = MusicQueueNavigator.computePreviousIndex(idx, queue.size, MusicRepeatMode.OFF)
+            assertEquals(expected, idx)
+        }
+        assertEquals(0, MusicQueueNavigator.computePreviousIndex(0, queue.size, MusicRepeatMode.OFF))
+        assertEquals(9, MusicQueueNavigator.computePreviousIndex(0, queue.size, MusicRepeatMode.ALL))
+
+        // Toggling shuffle keeps current track at 0 and restoring serial backup brings back exact 1..10 order
+        val (shuffled, shufIdx) = MusicQueueNavigator.buildShuffledQueueKeepingCurrent(
+            queue = queue,
+            currentIndex = 4,
+            random = kotlin.random.Random(42)
+        )
+        assertEquals(0, shufIdx)
+        assertEquals("vid_5", shuffled[0].videoId)
+        assertEquals(10, shuffled.map { it.videoId }.distinct().size)
+
+        val (restored, restoredIdx) = MusicQueueNavigator.restoreSerialQueue(
+            serialBackup = queue,
+            activeQueue = shuffled,
+            currentVideoId = "vid_5"
+        )
+        assertEquals(tenTracks.map { it.videoId }, restored.map { it.videoId })
+        assertEquals(4, restoredIdx)
+    }
+
+    @Test
+    fun `compact media pill honors user configured width and height without covering network icons`() {
+        val cutout = CutoutGeometry(
+            hasCutout = true,
+            centerXpx = 540f,
+            topYpx = 18f,
+            widthPx = 96f,
+            heightPx = 84f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            statusBarHeightPx = 96,
+            density = 3f
+        )
+        val media = LiveActivityItem.MediaActivity(
+            packageName = "com.island.dynamic",
+            appName = "Island Music",
+            title = "Long Bangla Gojol Title That Must Never Stretch Pill",
+            artist = "Kalarab",
+            isPlaying = true,
+            positionMs = 15_000L,
+            durationMs = 210_000L
+        )
+
+        // User manually set 104x29 dp: compact media pill must stay EXACTLY 104x29 dp
+        val customState = IslandUiState(
+            presentationMode = IslandPresentationMode.COMPACT_ACTIVITY,
+            primaryActivity = media,
+            cutout = cutout,
+            settings = IslandSettings(
+                matchCutoutSizeInIdle = false,
+                idleWidthDp = 104f,
+                idleHeightDp = 29f
+            )
+        )
+        val (customW, customH, _) = computeTargetIslandBoxSize(customState, isPreviewMode = false)
+        assertEquals(104f, customW.value, 0.01f)
+        assertEquals(29f, customH.value, 0.01f)
+
+        // Auto-match camera cutout mode on 360dp phone: stays safely inside center zone (<= 136dp)
+        val autoState = customState.copy(
+            settings = IslandSettings(
+                matchCutoutSizeInIdle = true,
+                idleWidthDp = 112f,
+                idleHeightDp = 34f
+            )
+        )
+        val (autoW, autoH, _) = computeTargetIslandBoxSize(autoState, isPreviewMode = false)
+        assertTrue("Expected compact width <= 136dp so network icons remain visible, got ${autoW.value}", autoW.value <= 136f)
+        assertTrue("Expected compact width >= 88dp, got ${autoW.value}", autoW.value >= 88f)
+        assertEquals(28f, autoH.value, 0.01f)
+    }
+
+    @Test
+    fun `app updater selects abi matched smaller apk and builds contiguous parallel chunks`() {
+        val apiJson = """
+            {
+              "tag_name": "v1.0.3",
+              "name": "Dynamic Island v1.0.3",
+              "body": "Fast parallel updater + serial music",
+              "draft": false,
+              "html_url": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.3",
+              "assets": [
+                {
+                  "name": "DynamicIsland-v1.0.3-universal.apk",
+                  "size": 149000000,
+                  "browser_download_url": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-universal.apk"
+                },
+                {
+                  "name": "DynamicIsland-v1.0.3-arm64-v8a.apk",
+                  "size": 95000000,
+                  "browser_download_url": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-arm64-v8a.apk"
+                },
+                {
+                  "name": "DynamicIsland-v1.0.3-armeabi-v7a.apk",
+                  "size": 88000000,
+                  "browser_download_url": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-armeabi-v7a.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val arm64Pick = AppUpdateManager.parseGitHubReleaseApiJson(apiJson, listOf("arm64-v8a", "armeabi-v7a"))
+        assertEquals("arm64-v8a", arm64Pick?.abiLabel)
+        assertEquals(95_000_000L, arm64Pick?.apkSizeBytes)
+        assertTrue(arm64Pick?.apkUrl?.endsWith("-arm64-v8a.apk") == true)
+
+        val armv7Pick = AppUpdateManager.parseGitHubReleaseApiJson(apiJson, listOf("armeabi-v7a"))
+        assertEquals("armeabi-v7a", armv7Pick?.abiLabel)
+        assertTrue(armv7Pick?.apkUrl?.endsWith("-armeabi-v7a.apk") == true)
+
+        val fallbackPick = AppUpdateManager.parseGitHubReleaseApiJson(apiJson, listOf("x86_64"))
+        assertEquals("universal", fallbackPick?.abiLabel)
+        assertTrue(fallbackPick?.apkUrl?.endsWith("-universal.apk") == true)
+
+        val manifestJson = """
+            {
+              "tagName": "v1.0.3",
+              "versionName": "1.0.3",
+              "versionCode": 4,
+              "apkUrlArm64": "https://example.com/app-arm64-v8a.apk",
+              "apkSizeBytesArm64": 95000000,
+              "apkUrlArmv7": "https://example.com/app-armeabi-v7a.apk",
+              "apkSizeBytesArmv7": 88000000,
+              "apkUrl": "https://example.com/app-universal.apk",
+              "apkSizeBytes": 149000000
+            }
+        """.trimIndent()
+        val mArm64 = AppUpdateManager.parseUpdateManifestJson(manifestJson, listOf("arm64-v8a"))
+        assertEquals("https://example.com/app-arm64-v8a.apk", mArm64?.apkUrl)
+        assertEquals(95_000_000L, mArm64?.apkSizeBytes)
+
+        val chunks = AppUpdateManager.buildDownloadChunks(95_500_000L, 1_048_576L)
+        assertEquals(92, chunks.size)
+        assertEquals(0L, chunks.first().first)
+        assertEquals(95_499_999L, chunks.last().last)
+        for (i in 1 until chunks.size) {
+            assertEquals(chunks[i - 1].last + 1L, chunks[i].first)
+        }
+        assertEquals(95_500_000L, chunks.sumOf { it.last - it.first + 1L })
     }
 }

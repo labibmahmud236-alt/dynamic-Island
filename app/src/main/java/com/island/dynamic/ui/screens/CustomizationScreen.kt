@@ -266,6 +266,11 @@ fun CustomizationScreen(
                             viewModel.updateSettings { it.copy(matchCutoutSizeInIdle = checked) }
                         }
                     )
+                    Text(
+                        text = "Tip: Width & Height lock BOTH the idle pill and active music/audio pill to your chosen size so status bar network icons stay visible.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     LabeledSlider(
                         label = stringResource(R.string.idle_width),
                         value = settings.idleWidthDp,

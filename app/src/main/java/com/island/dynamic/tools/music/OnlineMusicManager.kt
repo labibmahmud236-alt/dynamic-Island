@@ -34,7 +34,6 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.random.Random
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -101,6 +100,7 @@ class OnlineMusicManager @Inject constructor(
     private var cachedArtVideoId: String = ""
     private var cachedArtBytes: ByteArray? = null
     private var cachedAccentArgb: Long = 0xFFEDE0C4
+    private var serialQueueBackup: List<MusicTrack> = emptyList()
 
     init {
         loadPersistedLibrary()
@@ -315,10 +315,16 @@ class OnlineMusicManager @Inject constructor(
     }
 
     fun playShuffled(tracks: List<MusicTrack>) {
-        if (tracks.isEmpty()) return
-        val shuffled = tracks.shuffled()
-        _state.update { it.copy(shuffleEnabled = true) }
-        playTrack(shuffled.first(), shuffled)
+        val serial = tracks.distinctBy { it.videoId }
+        if (serial.isEmpty()) return
+        serialQueueBackup = serial
+        val shuffled = serial.shuffled()
+        startPlaybackInternal(
+            queue = shuffled,
+            index = 0,
+            fetchAutoRadio = shuffled.size <= 1,
+            shuffleEnabledOverride = true
+        )
     }
 
     fun updateSearchQuery(query: String) {
@@ -390,15 +396,18 @@ class OnlineMusicManager @Inject constructor(
     }
 
     fun playTrack(track: MusicTrack, contextQueue: List<MusicTrack> = emptyList()) {
-        val queue = if (contextQueue.isNotEmpty() && contextQueue.any { it.videoId == track.videoId }) {
-            contextQueue.distinctBy { it.videoId }
-        } else {
-            val existing = _state.value.queue
-            if (existing.any { it.videoId == track.videoId }) existing
-            else listOf(track) + existing.take(40)
-        }
-        val idx = queue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
-        startPlaybackInternal(queue, idx, fetchAutoRadio = contextQueue.size <= 1)
+        val (queue, idx) = MusicQueueNavigator.buildSerialQueue(
+            track = track,
+            contextQueue = contextQueue,
+            existingQueue = _state.value.queue
+        )
+        serialQueueBackup = queue
+        startPlaybackInternal(
+            queue = queue,
+            index = idx,
+            fetchAutoRadio = contextQueue.size <= 1,
+            shuffleEnabledOverride = false
+        )
     }
 
     fun playFromQueueIndex(index: Int) {
@@ -413,6 +422,9 @@ class OnlineMusicManager @Inject constructor(
             list.removeAll { it.videoId == track.videoId }
             val insertAt = if (st.currentIndex in list.indices) (st.currentIndex + 1).coerceAtMost(list.size) else list.size
             list.add(insertAt, track)
+            if (serialQueueBackup.none { it.videoId == track.videoId }) {
+                serialQueueBackup = serialQueueBackup + track
+            }
             st.copy(queue = list)
         }
     }
@@ -423,11 +435,17 @@ class OnlineMusicManager @Inject constructor(
             if (videoId == currentId) return@update st
             val updated = st.queue.filterNot { it.videoId == videoId }
             val newIdx = updated.indexOfFirst { it.videoId == currentId }
+            serialQueueBackup = serialQueueBackup.filterNot { it.videoId == videoId }
             st.copy(queue = updated, currentIndex = newIdx)
         }
     }
 
-    private fun startPlaybackInternal(queue: List<MusicTrack>, index: Int, fetchAutoRadio: Boolean) {
+    private fun startPlaybackInternal(
+        queue: List<MusicTrack>,
+        index: Int,
+        fetchAutoRadio: Boolean,
+        shuffleEnabledOverride: Boolean? = null
+    ) {
         val track = queue.getOrNull(index) ?: return
         recordRecentlyPlayed(track)
         _state.update {
@@ -435,6 +453,7 @@ class OnlineMusicManager @Inject constructor(
                 queue = queue,
                 currentIndex = index,
                 currentTrack = track,
+                shuffleEnabled = shuffleEnabledOverride ?: it.shuffleEnabled,
                 isResolvingStream = true,
                 isBuffering = true,
                 isPlaying = false,
@@ -482,7 +501,13 @@ class OnlineMusicManager @Inject constructor(
                 _state.update { st ->
                     val existingIds = st.queue.mapTo(HashSet()) { it.videoId }
                     val extras = radioTracks.filter { it.videoId !in existingIds }.take(25)
-                    if (extras.isEmpty()) st else st.copy(queue = st.queue + extras)
+                    if (extras.isEmpty()) {
+                        st
+                    } else {
+                        val backupIds = serialQueueBackup.mapTo(HashSet()) { it.videoId }
+                        serialQueueBackup = serialQueueBackup + extras.filter { it.videoId !in backupIds }
+                        st.copy(queue = st.queue + extras)
+                    }
                 }
             }
         }
@@ -540,36 +565,29 @@ class OnlineMusicManager @Inject constructor(
         val queue = st.queue
         if (queue.isEmpty()) return
 
-        if (autoAdvanced && st.repeatMode == MusicRepeatMode.ONE && st.currentIndex in queue.indices) {
-            startPlaybackInternal(queue, st.currentIndex, fetchAutoRadio = false)
-            return
-        }
-
-        val nextIdx = when {
-            st.shuffleEnabled && queue.size > 1 -> {
-                var r = Random.nextInt(queue.size)
-                if (r == st.currentIndex) r = (r + 1) % queue.size
-                r
-            }
-            st.currentIndex + 1 < queue.size -> st.currentIndex + 1
-            st.repeatMode == MusicRepeatMode.ALL -> 0
-            else -> -1
-        }
+        val nextIdx = MusicQueueNavigator.computeNextIndex(
+            currentIndex = st.currentIndex,
+            queueSize = queue.size,
+            repeatMode = st.repeatMode,
+            autoAdvanced = autoAdvanced
+        )
 
         if (nextIdx in queue.indices) {
             val nearEnd = nextIdx >= queue.size - 2
             startPlaybackInternal(queue, nextIdx, fetchAutoRadio = nearEnd)
         } else if (st.autoRadioEnabled && st.currentTrack != null) {
-            // Fetch more radio songs and play the next one
+            // Fetch more radio songs, append strictly at the end, and advance sequentially
             val seed = st.currentTrack.videoId
             scope.launch {
                 val radio = YtMusicClient.getRadioQueue(seed).getOrDefault(emptyList())
                 val existingIds = _state.value.queue.mapTo(HashSet()) { it.videoId }
                 val fresh = radio.filter { it.videoId !in existingIds }
                 if (fresh.isNotEmpty()) {
-                    val updated = _state.value.queue + fresh
-                    val target = _state.value.queue.size
-                    startPlaybackInternal(updated, target, fetchAutoRadio = false)
+                    val curQueue = _state.value.queue
+                    val updated = curQueue + fresh
+                    val backupIds = serialQueueBackup.mapTo(HashSet()) { it.videoId }
+                    serialQueueBackup = serialQueueBackup + fresh.filter { it.videoId !in backupIds }
+                    startPlaybackInternal(updated, curQueue.size, fetchAutoRadio = false)
                 }
             }
         }
@@ -577,18 +595,20 @@ class OnlineMusicManager @Inject constructor(
 
     fun skipPrevious() {
         val st = _state.value
-        if (st.positionMs > 4_000L) {
+        val queue = st.queue
+        if (queue.isEmpty()) return
+        val prevIdx = MusicQueueNavigator.computePreviousIndex(
+            currentIndex = st.currentIndex,
+            queueSize = queue.size,
+            repeatMode = st.repeatMode
+        )
+        if (prevIdx == st.currentIndex) {
             seekTo(0L)
             return
         }
-        val queue = st.queue
-        if (queue.isEmpty()) return
-        val prevIdx = when {
-            st.currentIndex > 0 -> st.currentIndex - 1
-            st.repeatMode == MusicRepeatMode.ALL -> queue.lastIndex
-            else -> 0
+        if (prevIdx in queue.indices) {
+            startPlaybackInternal(queue, prevIdx, fetchAutoRadio = false)
         }
-        startPlaybackInternal(queue, prevIdx, fetchAutoRadio = false)
     }
 
     fun stopAndDismiss() {
@@ -609,11 +629,46 @@ class OnlineMusicManager @Inject constructor(
     }
 
     fun toggleShuffle() {
-        _state.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+        _state.update { st ->
+            val enabling = !st.shuffleEnabled
+            if (enabling) {
+                if (serialQueueBackup.isEmpty() || !st.shuffleEnabled) {
+                    serialQueueBackup = st.queue
+                }
+                val (shuffledQueue, newIdx) = MusicQueueNavigator.buildShuffledQueueKeepingCurrent(
+                    queue = st.queue,
+                    currentIndex = st.currentIndex
+                )
+                st.copy(
+                    shuffleEnabled = true,
+                    queue = shuffledQueue,
+                    currentIndex = newIdx
+                )
+            } else {
+                val (restoredQueue, newIdx) = MusicQueueNavigator.restoreSerialQueue(
+                    serialBackup = serialQueueBackup,
+                    activeQueue = st.queue,
+                    currentVideoId = st.currentTrack?.videoId
+                )
+                st.copy(
+                    shuffleEnabled = false,
+                    queue = restoredQueue,
+                    currentIndex = newIdx
+                )
+            }
+        }
+        val st = _state.value
+        st.currentTrack?.let { tr ->
+            publishIslandActivityIfNoExternal(tr, st.isPlaying, st.positionMs, st.durationMs)
+        }
     }
 
     fun cycleRepeatMode() {
         _state.update { it.copy(repeatMode = it.repeatMode.next()) }
+        val st = _state.value
+        st.currentTrack?.let { tr ->
+            publishIslandActivityIfNoExternal(tr, st.isPlaying, st.positionMs, st.durationMs)
+        }
     }
 
     fun setAutoRadioEnabled(enabled: Boolean) {

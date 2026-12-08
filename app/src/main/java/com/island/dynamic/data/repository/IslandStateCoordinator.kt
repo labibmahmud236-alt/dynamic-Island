@@ -737,8 +737,8 @@ class IslandStateCoordinator @Inject constructor(
                 positionMs = 74_000L,
                 durationMs = 243_000L,
                 accentColorArgb = 0xFF1DB954,
-                shuffleEnabled = true,
-                repeatMode = 2,
+                shuffleEnabled = false,
+                repeatMode = 0,
                 outputDeviceName = "AirPods Pro"
             )
         )

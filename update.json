@@ -1,10 +1,14 @@
 {
-  "tagName": "v1.0.2",
-  "versionName": "1.0.2",
-  "versionCode": 3,
-  "releaseTitle": "Dynamic Island v1.0.2 — Massive Music Catalog, Link Player & HD Logo",
-  "changelog": "• New Ultra-HD 1024x1024 Dynamic Island neon app logo (crisp on phones & large screens)\n• Expanded Island Music Home with 10 categories (Bangla, Islamic Gojol, Hindi, Urdu & Naat, Sufi, Romantic, Sad/Lo-Fi, Global Top, Golpo & Stories) + 70+ curated playlists right on the front page\n• Merged YouTube Music + full YouTube search so every song, gojol, naat, cover & story appears\n• Brand-new 'Link' page inside Island Music: paste any YouTube / YT Music playlist, song, gojol, or Spotify/Apple Music link to stream audio directly with Next/Previous/Shuffle & Save Playlist (no download needed)\n• Share Sheet support: share any YouTube/Spotify link -> Play Audio in Island Music",
-  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.2/DynamicIsland-v1.0.2-release.apk",
-  "apkSizeBytes": 149677884,
-  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.2"
+  "tagName": "v1.0.3",
+  "versionName": "1.0.3",
+  "versionCode": 4,
+  "releaseTitle": "Dynamic Island v1.0.3 — 10x Fast Updater, Serial Music Queue & Compact Media Pill",
+  "changelog": "• 10x Faster In-App Updates: upgraded to a 10-connection parallel HTTP Range downloader with live MB/s speed + smaller ABI-specific arm64-v8a APK (~91.9 MB instead of 143 MB, saving ~51 MB per update)\n• Fixed Island Music Next/Previous ordering: playing any song from Home, Search, Playlist, Link, or Library now strictly follows serial order (1 -> 2 -> 3 -> ... and 3 -> 2 -> 1) without random jumps, with track numbers shown on every row and queue item\n• Fixed Compact Dynamic Island Media Pill size: playing music from Island Music, YouTube, or default music players now strictly respects your configured pill Width & Height (sleek album art + live visualizer bars) without stretching over your phone's status bar network/SIM icons",
+  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-arm64-v8a.apk",
+  "apkSizeBytesArm64": 96318222,
+  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-armeabi-v7a.apk",
+  "apkSizeBytesArmv7": 87896872,
+  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.3/DynamicIsland-v1.0.3-arm64-v8a.apk",
+  "apkSizeBytes": 96318222,
+  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.3"
 }

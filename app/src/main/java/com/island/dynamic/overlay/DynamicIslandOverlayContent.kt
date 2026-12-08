@@ -301,7 +301,9 @@ fun DynamicIslandSurface(
                         activity = uiState.primaryActivity,
                         privacy = uiState.privacyIndicator,
                         settings = settings,
-                        visuals = visuals
+                        visuals = visuals,
+                        compactWidthDp = targetWidth.value,
+                        compactHeightDp = targetHeight.value
                     )
 
                     IslandPresentationMode.BANNER -> NotificationBannerContent(
@@ -421,9 +423,28 @@ fun computeTargetIslandBoxSize(
             )
         }
         IslandPresentationMode.COMPACT_ACTIVITY -> {
-            val compactW = maxOf(idleW + 88f, 198f).coerceAtMost(screenMaxWidthDp)
-            val compactH = maxOf(idleH, 36f)
-            Triple((compactW * scaleFactor).dp, compactH.dp, (compactH / 2f).dp)
+            val screenWidthDp = (cutout.screenWidthPx / density).takeIf { it > 160f } ?: 360f
+            // Reserve left clock and right network/SIM/Wi-Fi/battery zones so the compact pill never hides system status icons
+            val safeCenterZoneMaxDp = (screenWidthDp - 224f).coerceIn(92f, 144f)
+            val compactW = if (!settings.matchCutoutSizeInIdle) {
+                // Honor the user's exact customized width — zero unwanted stretching over network icons!
+                settings.idleWidthDp.coerceAtMost(screenMaxWidthDp)
+            } else {
+                // Auto-match camera cutout mode: stay sleek within the safe center zone
+                val preferredCompact = settings.idleWidthDp.coerceIn(88f, safeCenterZoneMaxDp)
+                maxOf(idleW, preferredCompact).coerceAtMost(screenMaxWidthDp)
+            }
+            val compactH = if (!settings.matchCutoutSizeInIdle) {
+                settings.idleHeightDp
+            } else {
+                maxOf(idleH, 28f).coerceAtMost(44f)
+            }
+            val compactCorner = if (settings.closedIslandStyle == ClosedIslandStyle.NOTCH) {
+                14f
+            } else {
+                compactH / 2f
+            }
+            Triple((compactW * scaleFactor).dp, (compactH * scaleFactor).dp, compactCorner.dp)
         }
         IslandPresentationMode.BANNER -> {
             // Spans full top width covering both left & right status corners cleanly like iOS
@@ -493,44 +514,82 @@ private fun CompactActivityContent(
     activity: LiveActivityItem?,
     privacy: PrivacyIndicatorState,
     settings: IslandSettings,
-    visuals: ResolvedIslandVisuals
+    visuals: ResolvedIslandVisuals,
+    compactWidthDp: Float = 112f,
+    compactHeightDp: Float = 34f
 ) {
     if (activity == null) {
         IdlePillContent(privacy, settings.showPrivacyDots)
         return
     }
+    val showMidText = compactWidthDp >= 156f
+    val showRightSlot = compactWidthDp >= 72f
+    val hPad = when {
+        compactWidthDp < 84f -> 5.dp
+        compactWidthDp < 136f -> 7.dp
+        else -> 11.dp
+    }
+    val thumbSize = (compactHeightDp - 8f).coerceIn(14f, 24f).dp
+    val iconSize = (compactHeightDp - 14f).coerceIn(12f, 17f).dp
+    val vizMaxHeight = (compactHeightDp - 12f).coerceIn(9f, 16f).dp
+    val compactTextSize = (if (compactHeightDp < 30f) 10f else 11f) * settings.fontScale
+
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = hPad),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = if (showRightSlot) Arrangement.SpaceBetween else Arrangement.Center
     ) {
         when (activity) {
             is LiveActivityItem.MediaActivity -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
+                if (showMidText) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        BytesThumbnail(
+                            bytes = activity.albumArtBytes,
+                            fallbackIcon = Icons.Rounded.MusicNote,
+                            tint = visuals.accentColor,
+                            size = thumbSize,
+                            corner = 6.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activity.title,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    AudioVisualizerBars(
+                        isPlaying = activity.isPlaying,
+                        tint = visuals.accentColor,
+                        barCount = 4,
+                        maxHeight = vizMaxHeight
+                    )
+                } else {
+                    // Sleek iPhone-style compact media pill: Album art left, camera cutout clear center, visualizer right
                     BytesThumbnail(
                         bytes = activity.albumArtBytes,
                         fallbackIcon = Icons.Rounded.MusicNote,
                         tint = visuals.accentColor,
-                        size = 22.dp,
+                        size = thumbSize,
                         corner = 6.dp
                     )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = activity.title,
-                        color = visuals.contentColor,
-                        fontSize = (11.5f * settings.fontScale).sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (showRightSlot) {
+                        AudioVisualizerBars(
+                            isPlaying = activity.isPlaying,
+                            tint = visuals.accentColor,
+                            barCount = if (compactWidthDp < 94f) 3 else 4,
+                            maxHeight = vizMaxHeight
+                        )
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                AudioVisualizerBars(isPlaying = activity.isPlaying, tint = visuals.accentColor)
             }
 
             is LiveActivityItem.CallActivity -> {
@@ -543,33 +602,41 @@ private fun CompactActivityContent(
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = if (showMidText) Modifier.weight(1f) else Modifier
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Call,
                         contentDescription = null,
                         tint = Color(0xFF22C55E),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(iconSize)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activity.callerName,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (showRightSlot) {
+                    val label = if (activity.isIncoming) "Call" else Formatters.formatDuration(
+                        (nowMs - activity.startedAtMs).coerceAtLeast(0L),
+                        settings.useBanglaNumerals
+                    )
                     Text(
-                        text = activity.callerName,
-                        color = visuals.contentColor,
-                        fontSize = (12f * settings.fontScale).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = label,
+                        color = Color(0xFF4ADE80),
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
-                val label = if (activity.isIncoming) "Incoming" else Formatters.formatDuration(
-                    (nowMs - activity.startedAtMs).coerceAtLeast(0L),
-                    settings.useBanglaNumerals
-                )
-                Text(
-                    text = label,
-                    color = Color(0xFF4ADE80),
-                    fontSize = (11f * settings.fontScale).sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             is LiveActivityItem.ChargingActivity -> {
@@ -578,23 +645,28 @@ private fun CompactActivityContent(
                         imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
                         tint = if (activity.isFastCharging) Color(0xFF38BDF8) else Color(0xFF4ADE80),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(iconSize)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (activity.isFastCharging) stringResource(R.string.fast_charging_label)
+                            else stringResource(R.string.charging_label),
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (showRightSlot) {
                     Text(
-                        text = if (activity.isFastCharging) stringResource(R.string.fast_charging_label)
-                        else stringResource(R.string.charging_label),
-                        color = visuals.contentColor,
-                        fontSize = (11.5f * settings.fontScale).sp,
+                        text = Formatters.toBanglaNumeralsIfNeeded("${activity.batteryPercent}%", settings.useBanglaNumerals),
+                        color = Color(0xFF4ADE80),
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
-                Text(
-                    text = Formatters.toBanglaNumeralsIfNeeded("${activity.batteryPercent}%", settings.useBanglaNumerals),
-                    color = Color(0xFF4ADE80),
-                    fontSize = (12f * settings.fontScale).sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             is LiveActivityItem.TimerActivity -> {
@@ -603,124 +675,161 @@ private fun CompactActivityContent(
                         imageVector = Icons.Rounded.Timer,
                         contentDescription = null,
                         tint = Color(0xFFF59E0B),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(iconSize)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activity.title,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (showRightSlot) {
+                    val ms = if (activity.isStopwatch) activity.elapsedMs else activity.remainingMs
                     Text(
-                        text = activity.title,
-                        color = visuals.contentColor,
-                        fontSize = (11.5f * settings.fontScale).sp,
+                        text = Formatters.formatDuration(ms, settings.useBanglaNumerals),
+                        color = Color(0xFFFBBF24),
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
-                val ms = if (activity.isStopwatch) activity.elapsedMs else activity.remainingMs
-                Text(
-                    text = Formatters.formatDuration(ms, settings.useBanglaNumerals),
-                    color = Color(0xFFFBBF24),
-                    fontSize = (12f * settings.fontScale).sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             is LiveActivityItem.NavigationActivity -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = if (showMidText) Modifier.weight(1f) else Modifier
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Navigation,
                         contentDescription = null,
                         tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(iconSize)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activity.instruction,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (showRightSlot) {
                     Text(
-                        text = activity.instruction,
-                        color = visuals.contentColor,
-                        fontSize = (11f * settings.fontScale).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = activity.distanceText.ifBlank { activity.etaText },
+                        color = Color(0xFF38BDF8),
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
-                Text(
-                    text = activity.distanceText.ifBlank { activity.etaText },
-                    color = Color(0xFF38BDF8),
-                    fontSize = (11f * settings.fontScale).sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             is LiveActivityItem.RideDeliveryActivity -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = if (showMidText) Modifier.weight(1f) else Modifier
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.LocalShipping,
                         contentDescription = null,
                         tint = Color(0xFFA78BFA),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(iconSize)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activity.appName,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (showRightSlot) {
                     Text(
-                        text = activity.appName,
-                        color = visuals.contentColor,
-                        fontSize = (11.5f * settings.fontScale).sp,
+                        text = activity.etaText,
+                        color = Color(0xFFC4B5FD),
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
-                Text(
-                    text = activity.etaText,
-                    color = Color(0xFFC4B5FD),
-                    fontSize = (11.5f * settings.fontScale).sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             is LiveActivityItem.SystemEventActivity -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = if (showMidText) Modifier.weight(1f) else Modifier
+                ) {
                     Icon(
                         imageVector = systemEventIcon(activity.eventType),
                         contentDescription = null,
                         tint = visuals.accentColor,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(iconSize)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activity.title,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (showRightSlot) {
                     Text(
-                        text = activity.title,
-                        color = visuals.contentColor,
-                        fontSize = (11.5f * settings.fontScale).sp,
+                        text = activity.subtitle,
+                        color = visuals.accentColor,
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = activity.subtitle,
-                    color = visuals.accentColor,
-                    fontSize = (11f * settings.fontScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
             }
 
             is LiveActivityItem.ExternalLiveActivity -> {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = if (showMidText) Modifier.weight(1f) else Modifier
+                ) {
                     Box(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
                             .background(Color(activity.accentColorArgb.toInt()))
                     )
-                    Spacer(Modifier.width(7.dp))
+                    if (showMidText) {
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = activity.title,
+                            color = visuals.contentColor,
+                            fontSize = compactTextSize.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (showRightSlot) {
                     Text(
-                        text = activity.title,
-                        color = visuals.contentColor,
-                        fontSize = (11.5f * settings.fontScale).sp,
+                        text = activity.badgeText.ifBlank { activity.subtitle },
+                        color = Color(activity.accentColorArgb.toInt()),
+                        fontSize = compactTextSize.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = activity.badgeText.ifBlank { activity.subtitle },
-                    color = Color(activity.accentColorArgb.toInt()),
-                    fontSize = (11f * settings.fontScale).sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
             }
         }
     }

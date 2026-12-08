@@ -385,6 +385,7 @@ fun OnlineMusicTab(
                 track = activeTrack,
                 state = state,
                 onOpenPlayer = { subTab = 3 },
+                onPrevious = { musicManager.skipPrevious() },
                 onPlayPause = { musicManager.togglePlayPause() },
                 onNext = { musicManager.skipNext() },
                 onClose = { musicManager.stopAndDismiss() }
@@ -482,9 +483,10 @@ private fun DiscoverSubTab(
             } else if (state.openedPlaylistTracks.isEmpty()) {
                 EmptyPlaceholderCard("No playable tracks found in this playlist.")
             } else {
-                state.openedPlaylistTracks.forEach { track ->
+                state.openedPlaylistTracks.forEachIndexed { idx, track ->
                     MusicTrackRow(
                         track = track,
+                        indexNumber = idx + 1,
                         isCurrent = state.currentTrack?.videoId == track.videoId,
                         isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
                         isFavorite = manager.isFavorite(track.videoId),
@@ -569,9 +571,10 @@ private fun DiscoverSubTab(
             }
 
             val visibleTracks = if (showAllQuickTracks) state.quickTracks else state.quickTracks.take(12)
-            visibleTracks.forEach { track ->
+            visibleTracks.forEachIndexed { idx, track ->
                 MusicTrackRow(
                     track = track,
+                    indexNumber = idx + 1,
                     isCurrent = state.currentTrack?.videoId == track.videoId,
                     isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
                     isFavorite = manager.isFavorite(track.videoId),
@@ -853,9 +856,10 @@ private fun LinkImportSubTab(
                 }
             }
 
-            imported.tracks.forEach { track ->
+            imported.tracks.forEachIndexed { idx, track ->
                 MusicTrackRow(
                     track = track,
+                    indexNumber = idx + 1,
                     isCurrent = state.currentTrack?.videoId == track.videoId,
                     isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
                     isFavorite = manager.isFavorite(track.videoId),
@@ -1115,9 +1119,10 @@ private fun SearchSubTab(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
-            state.searchTracks.forEach { track ->
+            state.searchTracks.forEachIndexed { idx, track ->
                 MusicTrackRow(
                     track = track,
+                    indexNumber = idx + 1,
                     isCurrent = state.currentTrack?.videoId == track.videoId,
                     isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
                     isFavorite = manager.isFavorite(track.videoId),
@@ -1237,20 +1242,44 @@ private fun FullPlayerSubTab(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (state.streamInfoLabel.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(palette.cardElevated)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                    if (state.streamInfoLabel.isNotBlank() || state.queue.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = state.streamInfoLabel,
-                                color = if (state.isPlaying) palette.toggleGreen else palette.textMuted,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
+                            if (state.queue.isNotEmpty() && state.currentIndex in state.queue.indices) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(palette.activePillBg.copy(alpha = 0.16f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "#${state.currentIndex + 1}/${state.queue.size}",
+                                        color = palette.activePillBg,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (state.streamInfoLabel.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(palette.cardElevated)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = state.streamInfoLabel,
+                                        color = if (state.isPlaying) palette.toggleGreen else palette.textMuted,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                     Row(
@@ -1459,6 +1488,13 @@ private fun FullPlayerSubTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(
+                        text = "${idx + 1}",
+                        color = if (isCurrent) palette.activePillBg else palette.textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.width(20.dp)
+                    )
                     TrackThumbnail(url = qTrack.thumbnailUrl, size = 38.dp, cornerRadius = 8.dp, isPlaying = isCurrent && state.isPlaying)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1605,9 +1641,10 @@ private fun LibrarySubTab(
         if (state.favorites.isEmpty()) {
             EmptyPlaceholderCard("Tap the heart icon on any song or gojol to save it here.")
         } else {
-            state.favorites.take(25).forEach { track ->
+            state.favorites.take(25).forEachIndexed { idx, track ->
                 MusicTrackRow(
                     track = track,
+                    indexNumber = idx + 1,
                     isCurrent = state.currentTrack?.videoId == track.videoId,
                     isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
                     isFavorite = true,
@@ -1646,9 +1683,10 @@ private fun LibrarySubTab(
         if (state.recentlyPlayed.isEmpty()) {
             EmptyPlaceholderCard("Songs, gojol, and audio stories you play will appear here.")
         } else {
-            state.recentlyPlayed.take(20).forEach { track ->
+            state.recentlyPlayed.take(20).forEachIndexed { idx, track ->
                 MusicTrackRow(
                     track = track,
+                    indexNumber = idx + 1,
                     isCurrent = state.currentTrack?.videoId == track.videoId,
                     isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
                     isFavorite = manager.isFavorite(track.videoId),
@@ -1666,6 +1704,7 @@ private fun LibrarySubTab(
 @Composable
 private fun MusicTrackRow(
     track: MusicTrack,
+    indexNumber: Int? = null,
     isCurrent: Boolean,
     isPlaying: Boolean,
     isFavorite: Boolean,
@@ -1690,6 +1729,15 @@ private fun MusicTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (indexNumber != null) {
+            Text(
+                text = "$indexNumber",
+                color = if (isCurrent) palette.activePillBg else palette.textMuted,
+                fontSize = 10.5.sp,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                modifier = Modifier.width(18.dp)
+            )
+        }
         TrackThumbnail(
             url = track.thumbnailUrl,
             size = 44.dp,
@@ -1783,6 +1831,7 @@ private fun MiniPlayerBar(
     track: MusicTrack,
     state: MusicPlayerUiState,
     onOpenPlayer: () -> Unit,
+    onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit
@@ -1839,6 +1888,9 @@ private fun MiniPlayerBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            IconButton(onClick = onPrevious, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+            }
             Box(
                 modifier = Modifier
                     .size(30.dp)
@@ -1858,10 +1910,10 @@ private fun MiniPlayerBar(
                     )
                 }
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onNext, modifier = Modifier.size(26.dp)) {
                 Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
             }
-            IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.size(24.dp)) {
                 Icon(Icons.Rounded.Close, contentDescription = "Stop", tint = palette.textMuted, modifier = Modifier.size(15.dp))
             }
         }

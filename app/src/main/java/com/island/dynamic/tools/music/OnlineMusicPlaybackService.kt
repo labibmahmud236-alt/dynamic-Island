@@ -59,6 +59,8 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
     private var progressJob: Job? = null
     private var retryCountForTrack: Int = 0
     private var lastKnownPositionMs: Long = 0L
+    private var playNonce: Long = 0L
+    private var lastEndedNonce: Long = -1L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -107,7 +109,8 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 publishPlayerProgress()
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_ENDED && lastEndedNonce != playNonce) {
+                    lastEndedNonce = playNonce
                     musicManager.onServiceTrackEnded()
                 }
             }
@@ -154,6 +157,7 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
     }
 
     override fun playTrack(track: MusicTrack, startPositionMs: Long) {
+        playNonce += 1L
         currentTrack = track
         currentArtwork = ArtworkCache.peek(track.thumbnailUrl)
         retryCountForTrack = 0

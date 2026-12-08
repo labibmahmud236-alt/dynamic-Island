@@ -260,10 +260,12 @@ class MediaSessionMonitor @Inject constructor(
         maxVol: Int
     ) {
         val current = coordinator.uiState.value.primaryActivity as? LiveActivityItem.MediaActivity
+        val isOwnMusic = pkg == context.packageName && onlineMusicManager.isSessionActive()
+        val ownState = if (isOwnMusic) onlineMusicManager.state.value else null
         coordinator.upsertLiveActivity(
             LiveActivityItem.MediaActivity(
                 packageName = pkg,
-                appName = appName,
+                appName = if (isOwnMusic) "Island Music" else appName,
                 title = title,
                 artist = artist,
                 albumArtBytes = artBytes,
@@ -271,8 +273,8 @@ class MediaSessionMonitor @Inject constructor(
                 positionMs = position,
                 durationMs = duration,
                 accentColorArgb = accent,
-                shuffleEnabled = current?.shuffleEnabled ?: false,
-                repeatMode = current?.repeatMode ?: 0,
+                shuffleEnabled = ownState?.shuffleEnabled ?: current?.shuffleEnabled ?: false,
+                repeatMode = ownState?.repeatMode?.ordinal ?: current?.repeatMode ?: 0,
                 outputDeviceName = outputDevice,
                 volumeLevel = curVol,
                 maxVolume = maxVol
@@ -319,7 +321,7 @@ class MediaSessionMonitor @Inject constructor(
 
         when (command) {
             MediaCommand.PLAY_PAUSE -> {
-                if (useOwnMusicFallback && ctrl == null) {
+                if (useOwnMusicFallback) {
                     onlineMusicManager.togglePlayPause()
                 } else if (ctrl != null && tc != null) {
                     val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
@@ -330,7 +332,7 @@ class MediaSessionMonitor @Inject constructor(
             }
             MediaCommand.NEXT -> {
                 val actions = ctrl?.playbackState?.actions ?: 0L
-                if (useOwnMusicFallback && ctrl == null) {
+                if (useOwnMusicFallback) {
                     onlineMusicManager.skipNext()
                 } else if (tc != null && (actions == 0L || (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L)) {
                     tc.skipToNext()
@@ -340,7 +342,7 @@ class MediaSessionMonitor @Inject constructor(
             }
             MediaCommand.PREVIOUS -> {
                 val actions = ctrl?.playbackState?.actions ?: 0L
-                if (useOwnMusicFallback && ctrl == null) {
+                if (useOwnMusicFallback) {
                     onlineMusicManager.skipPrevious()
                 } else if (tc != null && (actions == 0L || (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L)) {
                     tc.skipToPrevious()
@@ -350,7 +352,7 @@ class MediaSessionMonitor @Inject constructor(
             }
             MediaCommand.SEEK -> {
                 val target = value.coerceAtLeast(0L)
-                if (useOwnMusicFallback && ctrl == null) {
+                if (useOwnMusicFallback) {
                     onlineMusicManager.seekTo(target)
                 } else {
                     tc?.seekTo(target)

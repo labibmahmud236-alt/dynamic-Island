@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.island.dynamic.core.util.Formatters
 import com.island.dynamic.system.update.AppUpdateUiState
 import com.island.dynamic.ui.hub.LocalCrestPalette
 import com.island.dynamic.ui.hub.formatByteCount
@@ -109,19 +110,30 @@ fun AppUpdateModal(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                if (release.apkSizeBytes > 0L) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.cardElevated)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = formatByteCount(release.apkSizeBytes),
-                            color = palette.textSecondary,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                if (release.apkSizeBytes > 0L || release.abiLabel.isNotBlank()) {
+                    val badgeLabel = buildString {
+                        if (release.abiLabel.isNotBlank() && release.abiLabel != "universal") {
+                            append(release.abiLabel)
+                            if (release.apkSizeBytes > 0L) append(" • ")
+                        }
+                        if (release.apkSizeBytes > 0L) {
+                            append(formatByteCount(release.apkSizeBytes))
+                        }
+                    }
+                    if (badgeLabel.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.cardElevated)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                color = palette.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -180,22 +192,31 @@ fun AppUpdateModal(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val turboTag = if (state.activeConnections > 1) " (${state.activeConnections}x Fast)" else ""
                         Text(
                             text = if (state.downloadProgress >= 0f) {
-                                "Downloading... ${(state.downloadProgress * 100f).toInt()}%"
+                                "Downloading$turboTag ${(state.downloadProgress * 100f).toInt()}%"
                             } else {
-                                "Downloading update..."
+                                "Downloading update$turboTag..."
                             },
                             color = palette.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                        val speedLabel = if (state.downloadSpeedBytesPerSec > 0L) {
+                            " • ${Formatters.formatNetworkSpeed(state.downloadSpeedBytesPerSec, useBanglaNumerals = false)}"
+                        } else ""
                         val sizeText = if (state.totalBytes > 0L) {
-                            "${formatByteCount(state.downloadedBytes)} / ${formatByteCount(state.totalBytes)}"
+                            "${formatByteCount(state.downloadedBytes)} / ${formatByteCount(state.totalBytes)}$speedLabel"
                         } else {
-                            formatByteCount(state.downloadedBytes)
+                            "${formatByteCount(state.downloadedBytes)}$speedLabel"
                         }
-                        Text(sizeText, color = palette.textMuted, fontSize = 11.sp)
+                        Text(
+                            text = sizeText,
+                            color = if (state.downloadSpeedBytesPerSec > 0L) palette.toggleGreen else palette.textMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                     if (state.downloadProgress >= 0f) {
                         LinearProgressIndicator(

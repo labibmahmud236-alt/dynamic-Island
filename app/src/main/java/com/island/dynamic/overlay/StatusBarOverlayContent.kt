@@ -114,11 +114,11 @@ fun StatusBarOverlayContent(
 
         val checkOverlap = settings.islandScreenEdge == IslandScreenEdge.TOP &&
             islandLeftDp >= 0f && islandRightDp > islandLeftDp && screenWidthDp > 0f
-        val hideClock = isIslandWide || (checkOverlap && islandLeftDp < 72f)
-        val hideNetSpeed = isIslandWide || hideClock || (checkOverlap && islandLeftDp < 120f)
-        val hideBattery = isIslandWide || (checkOverlap && islandRightDp > (screenWidthDp - 60f))
-        val hideWifi = isIslandWide || hideBattery || (checkOverlap && islandRightDp > (screenWidthDp - 92f))
-        val hideSim = isIslandWide || hideWifi || (checkOverlap && islandRightDp > (screenWidthDp - 140f))
+        val hideClock = isIslandWide || (checkOverlap && islandLeftDp < 58f)
+        val hideNetSpeed = isIslandWide || hideClock || (checkOverlap && islandLeftDp < 98f)
+        val hideBattery = isIslandWide || (checkOverlap && islandRightDp > (screenWidthDp - 52f))
+        val hideWifi = isIslandWide || hideBattery || (checkOverlap && islandRightDp > (screenWidthDp - 74f))
+        val hideSim = isIslandWide || hideWifi || (checkOverlap && islandRightDp > (screenWidthDp - 108f))
 
         Row(
             modifier = Modifier
