@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.island.dynamic.R
 import com.island.dynamic.domain.model.BatteryIconStyle
 import com.island.dynamic.domain.model.DoubleTapAction
+import com.island.dynamic.domain.model.HubDockStyle
 import com.island.dynamic.domain.model.InstalledAppInfo
 import com.island.dynamic.domain.model.IslandThemeStyle
 import com.island.dynamic.domain.model.IslandUiState
@@ -73,10 +74,14 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.island.dynamic.overlay.displayName
 import com.island.dynamic.ui.components.LivePreviewBanner
+import com.island.dynamic.ui.hub.HubDockStyleLivePlayground
+import com.island.dynamic.ui.hub.HubDockStylePreviewCard
+import com.island.dynamic.ui.hub.resolveCrestPalette
 import com.island.dynamic.ui.state.MainViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -85,6 +90,7 @@ private enum class CustomizePage {
     HOME,
     DIMENSIONS,
     THEMES,
+    HUB_DOCK_STYLE,
     MOTION_GESTURES,
     STATUS_BAR,
     BACKUP_RESTORE
@@ -144,6 +150,14 @@ fun CustomizationScreen(
             accentColor = Color(0xFFA855F7)
         ),
         CustomizeCategoryMeta(
+            page = CustomizePage.HUB_DOCK_STYLE,
+            titleRes = R.string.section_hub_dock_styles,
+            subtitleRes = R.string.cust_cat_hub_dock_sub,
+            badgeText = "${HubDockStyle.entries.size} • ${settings.hubDockStyle.displayName}",
+            icon = Icons.Rounded.ViewCarousel,
+            accentColor = Color(0xFFEC4899)
+        ),
+        CustomizeCategoryMeta(
             page = CustomizePage.MOTION_GESTURES,
             titleRes = R.string.section_motion,
             subtitleRes = R.string.cust_cat_motion_sub,
@@ -196,14 +210,25 @@ fun CustomizationScreen(
         }
     }
 
+    val hubPalette = remember(
+        settings.hubColorPreset,
+        settings.hubStyleMode,
+        settings.hubPureBlack
+    ) {
+        resolveCrestPalette(settings)
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         // Pinned Live Preview at top so every slider/theme tweak renders immediately
-        LivePreviewBanner(
-            uiState = uiState,
-            callbacks = viewModel.previewCallbacks,
-            onSelectPreviewMode = { viewModel.setPreviewMode(it) },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
+        // (Hidden on Hub Dock Style page so the dedicated interactive Dock Playground gets full room)
+        if (currentPage != CustomizePage.HUB_DOCK_STYLE) {
+            LivePreviewBanner(
+                uiState = uiState,
+                callbacks = viewModel.previewCallbacks,
+                onSelectPreviewMode = { viewModel.setPreviewMode(it) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
 
         if (currentPage != CustomizePage.HOME) {
             val activeCat = categories.firstOrNull { it.page == currentPage }
@@ -415,6 +440,35 @@ fun CustomizationScreen(
                     }
                 }
             }
+            }
+
+            // Hub Bottom Dock Bar Styles (17 selectable designer UI styles)
+            if (currentPage == CustomizePage.HUB_DOCK_STYLE) {
+                item(key = "dock_playground") {
+                    HubDockStyleLivePlayground(
+                        style = settings.hubDockStyle,
+                        palette = hubPalette
+                    )
+                }
+                item(key = "dock_gallery_header") {
+                    Text(
+                        text = "Choose Hub Tool-Bar Style (${HubDockStyle.entries.size} Styles) — applies instantly to both the Floating Dynamic Island Hub & In-App Hub",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                    )
+                }
+                items(HubDockStyle.entries, key = { it.name }) { dockStyle ->
+                    HubDockStylePreviewCard(
+                        style = dockStyle,
+                        selected = settings.hubDockStyle == dockStyle,
+                        palette = hubPalette,
+                        onClick = {
+                            viewModel.updateSettings { it.copy(hubDockStyle = dockStyle) }
+                        }
+                    )
+                }
+                item(key = "dock_bottom_pad") { Spacer(Modifier.height(14.dp)) }
             }
 
             // Motion, Gestures & Privacy

@@ -140,6 +140,8 @@
     <string name="cust_browse_hint">উপরের লাইভ প্রিভিউ দেখে নিচের যেকোনো ক্যাটাগরিতে ট্যাপ করে সেটিংস পরিবর্তন করুন।</string>
     <string name="cust_cat_dimensions_sub">সাধারণ ও বড় আকার, কর্নার রেডিয়াস, কাটআউট X/Y পজিশন</string>
     <string name="cust_cat_themes_sub">৯টি আইল্যান্ড থিম, কাস্টম কালার, গ্রেডিয়েন্ট বর্ডার ও নিওন গ্লো</string>
+    <string name="section_hub_dock_styles">হাব ডক বার ডিজাইন</string>
+    <string name="cust_cat_hub_dock_sub">১৭টি অ্যানিমেটেড আইকন বার ডিজাইন: নিওন স্পটলাইট, লিকুইড বাম্প, ম্যাজিক রিং ও কাটআউট</string>
     <string name="cust_cat_motion_sub">অ্যানিমেশন গতি, স্প্রিং বাউন্স, অটো-কোল্যাপ্স, জেসচার ও শর্টকাট</string>
     <string name="cust_cat_statusbar_sub">অ্যাপ বার/ডিফল্ট বার, নেট স্পিড, ঘড়ি, ১০টি ব্যাটারি থিম, ওয়াই-ফাই ও সিম</string>
     <string name="cust_cat_backup_sub">সেটিংস ব্যাকআপ, JSON ইমপোর্ট বা ডিফল্ট রিসেট</string>

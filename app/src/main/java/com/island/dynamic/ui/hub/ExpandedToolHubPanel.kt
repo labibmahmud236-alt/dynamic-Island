@@ -23,22 +23,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,16 +120,6 @@ fun ExpandedToolHubPanel(
     var searchOpen by remember { mutableStateOf(false) }
     var profileMenuOpen by remember { mutableStateOf(false) }
     var globalQuery by remember { mutableStateOf("") }
-    val tabBarScroll = rememberScrollState()
-
-    LaunchedEffect(resolvedTool, enabledTools) {
-        val idx = enabledTools.indexOf(resolvedTool).coerceAtLeast(0)
-        // Auto-center scroll estimate so newly switched tab (e.g. via Overview/Search) stays visible
-        val approxOffset = ((idx - 2).coerceAtLeast(0) * 44).coerceAtMost(tabBarScroll.maxValue)
-        if (tabBarScroll.maxValue > 0) {
-            runCatching { tabBarScroll.animateScrollTo(approxOffset) }
-        }
-    }
 
     CompositionLocalProvider(LocalCrestPalette provides palette) {
         Column(
@@ -287,92 +272,18 @@ fun ExpandedToolHubPanel(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(if (uiState.settings.hubDockStyle.hasFloatingHeadroom) 2.dp else 6.dp))
 
-            // Signature Crest Bottom Horizontal Tab Bar:
-            // Inactive = icon only, Active = elevated pill (icon + label + 2dp warm underline), Gear always last
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.card)
-                    .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 5.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(tabBarScroll),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    enabledTools.forEach { tool ->
-                        val isSelected = tool == resolvedTool
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) palette.tabActiveBg else Color.Transparent)
-                                .clickable { onSelectTool(tool) }
-                                .padding(horizontal = if (isSelected) 10.dp else 7.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = toolIconFor(tool),
-                                    contentDescription = tool.displayTitle,
-                                    tint = if (isSelected) palette.textPrimary else palette.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                if (isSelected) {
-                                    Text(
-                                        text = tool.shortTabLabel,
-                                        color = palette.textPrimary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                            if (isSelected) {
-                                Spacer(Modifier.height(2.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .width(18.dp)
-                                        .height(2.dp)
-                                        .clip(CrestTokens.PillShape)
-                                        .background(palette.tabActiveIndicator)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(18.dp)
-                        .background(palette.border)
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenSettings)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Settings,
-                        contentDescription = "Settings",
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+            // Customizable Tool-Hub Bottom Dock Bar (17 selectable designer styles)
+            HubDockNavBar(
+                tools = enabledTools,
+                activeTool = resolvedTool,
+                style = uiState.settings.hubDockStyle,
+                palette = palette,
+                reducedMotion = uiState.settings.reducedMotion,
+                onSelectTool = onSelectTool,
+                onOpenSettings = onOpenSettings
+            )
         }
     }
 }

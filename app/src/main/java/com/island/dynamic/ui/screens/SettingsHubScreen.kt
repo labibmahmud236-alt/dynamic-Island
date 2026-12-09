@@ -53,6 +53,7 @@ import com.island.dynamic.domain.model.ClosedIslandStyle
 import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.DelaySpeed
+import com.island.dynamic.domain.model.HubDockStyle
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandOpenBehavior
 import com.island.dynamic.domain.model.IslandOpenDestination
@@ -66,7 +67,9 @@ import com.island.dynamic.ui.hub.CrestInputField
 import com.island.dynamic.ui.hub.CrestIosSwitch
 import com.island.dynamic.ui.hub.CrestPrimaryButton
 import com.island.dynamic.ui.hub.CrestTokens
+import com.island.dynamic.ui.hub.HubDockStyleLivePlayground
 import com.island.dynamic.ui.hub.LocalCrestPalette
+import com.island.dynamic.ui.hub.resolveCrestPalette
 import kotlinx.coroutines.launch
 
 enum class SettingsSectionId(val label: String) {
@@ -278,6 +281,40 @@ private fun SettingsSectionDetail(
             }
 
             SettingsSectionId.APPEARANCE -> {
+                val dockPalette = remember(settings.hubColorPreset, settings.hubStyleMode, settings.hubPureBlack) {
+                    resolveCrestPalette(settings)
+                }
+                CrestCard {
+                    Text(
+                        "Hub Dock Bar Style (${HubDockStyle.entries.size} Designs)",
+                        color = CrestTokens.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Tap any style to customize the Expanded Dynamic Island & Hub bottom tool switcher bar.",
+                        color = CrestTokens.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    HubDockStyleLivePlayground(
+                        style = settings.hubDockStyle,
+                        palette = dockPalette
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        HubDockStyle.entries.forEach { dockStyle ->
+                            CrestChip(
+                                label = dockStyle.displayName,
+                                selected = settings.hubDockStyle == dockStyle,
+                                onClick = { update { it.copy(hubDockStyle = dockStyle) } }
+                            )
+                        }
+                    }
+                }
                 CrestCard {
                     Text("Closed Island Style", color = CrestTokens.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))

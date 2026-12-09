@@ -207,6 +207,7 @@ data class IslandSettings(
     // Internal schema revision for one-time defaults migration
     val hubStyleMode: CrestVisualStyle = CrestVisualStyle.CREST,
     val hubColorPreset: CrestColorPreset = CrestColorPreset.CREST_SLATE,
+    val hubDockStyle: HubDockStyle = HubDockStyle.CREST_PILL,
     val hubPureBlack: Boolean = false,
     val localCalendarEvents: List<CustomCalendarEventUi> = emptyList(),
     val settingsRevision: Int = 3

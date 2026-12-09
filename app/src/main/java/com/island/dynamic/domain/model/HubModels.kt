@@ -375,6 +375,31 @@ enum class CrestVisualStyle(val label: String) {
 }
 
 @Serializable
+enum class HubDockStyle(
+    val displayName: String,
+    val tagline: String,
+    val hasFloatingHeadroom: Boolean = false
+) {
+    CREST_PILL("Crest Classic", "Warm elevated pill with underline", false),
+    SLIDE_UNDERLINE("Minimal Underline", "Clean light capsule with sliding indigo bar", false),
+    TOP_NOTCH_DOT("Top Notch Drop", "Concave top dip with floating dot & label", true),
+    SOFT_SQUARE_CARD("Soft Tile Card", "Frosted light bar with tinted active tile", false),
+    CREST_CLEAN_LIGHT("Pure Light Pill", "Bright capsule with bold crimson pill badge", false),
+    CRIMSON_RAISED_CARD("Crimson Arch Card", "Vibrant crimson bar with raised active card", false),
+    DARK_CRIMSON_WAVE("Dark Neon Wave", "Matte carbon bar with glowing red wave crest", false),
+    HOMEBAR_CIRCLE("Homebar Circle", "Matte black pill with gliding pure-white orb", false),
+    LIQUID_HILL_BUMP("Liquid Hill Bump", "Dark bar morphing upward around hot-pink orb", true),
+    CONCAVE_NEON_ORB("Concave Neon Orb", "U-shaped cutout valley with floating neon-green orb", true),
+    FLOATING_RING_NOTCH("Ringed Cutout", "White cutout bar with floating violet-ringed orb", true),
+    MAGIC_RING_BLUE("Magic Ring Blue", "Light cutout bar with glowing ocean-blue ring", true),
+    MAGIC_RING_PINK("Magic Ring Pink", "Pastel orchid bar with vivid magenta floating ring", true),
+    MAGIC_RING_PURPLE("Magic Ring Purple", "Royal purple bar with electric violet floating ring", true),
+    MAGIC_RING_LIME("Magic Ring Lime", "Electric chartreuse bar with crisp lime floating ring", true),
+    MAGIC_RING_RUBY("Magic Ring Ruby", "Velvet ruby bar with glowing coral-red floating ring", true),
+    NEON_SPOTLIGHT_BEAM("Neon Spotlight", "Dark bar with colorful volumetric top light beam", false)
+}
+
+@Serializable
 enum class CrestColorPreset(
     val displayName: String,
     val bgHex: Long,

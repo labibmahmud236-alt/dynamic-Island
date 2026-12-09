@@ -6,6 +6,7 @@ import com.island.dynamic.domain.model.BatteryIconStyle
 import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.CutoutGeometry
+import com.island.dynamic.domain.model.HubDockStyle
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandSettings
@@ -763,5 +764,32 @@ class IslandCoreUnitTests {
                 expectedArtist = "Sheikh Abdul Hakim"
             )
         )
+    }
+
+    @Test
+    fun `hub dock styles include all 17 designer variants and persist via island settings json`() {
+        assertEquals(17, HubDockStyle.entries.size)
+        assertEquals(HubDockStyle.CREST_PILL, IslandSettings().hubDockStyle)
+
+        // Floating orb / liquid hill styles declare top headroom so curves & orbs never clip
+        assertTrue(HubDockStyle.LIQUID_HILL_BUMP.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.CONCAVE_NEON_ORB.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.FLOATING_RING_NOTCH.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.MAGIC_RING_BLUE.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.MAGIC_RING_PINK.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.MAGIC_RING_PURPLE.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.MAGIC_RING_LIME.hasFloatingHeadroom)
+        assertTrue(HubDockStyle.MAGIC_RING_RUBY.hasFloatingHeadroom)
+        assertFalse(HubDockStyle.CREST_PILL.hasFloatingHeadroom)
+        assertFalse(HubDockStyle.NEON_SPOTLIGHT_BEAM.hasFloatingHeadroom)
+
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        HubDockStyle.entries.forEach { style ->
+            val encoded = json.encodeToString(IslandSettings.serializer(), IslandSettings(hubDockStyle = style))
+            val decoded = json.decodeFromString(IslandSettings.serializer(), encoded)
+            assertEquals(style, decoded.hubDockStyle)
+            assertTrue(style.displayName.isNotBlank())
+            assertTrue(style.tagline.isNotBlank())
+        }
     }
 }
