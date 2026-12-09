@@ -4,13 +4,23 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Crisp monochrome Dynamic Island squircle + top pill for Android 13+ themed icons -->
+    <!-- Android 13+ Themed Monochrome Icon matching the Dynamic Island + Soundwave emblem -->
+    <!-- Outer soundwave vertical bars above & below the Dynamic Island pill -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.5,24 h3 v15 h-3 z M45.5,28 h3 v11 h-3 z M59.5,28 h3 v11 h-3 z M38.5,33 h3 v6 h-3 z M66.5,33 h3 v6 h-3 z M52.5,69 h3 v15 h-3 z M45.5,69 h3 v11 h-3 z M59.5,69 h3 v11 h-3 z M38.5,69 h3 v6 h-3 z M66.5,69 h3 v6 h-3 z" />
+    <!-- Dynamic Island capsule border -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.6"
-        android:pathData="M39,25 L69,25 A14,14 0,0 1,83 39 L83,69 A14,14 0,0 1,69 83 L39,83 A14,14 0,0 1,25 69 L25,39 A14,14 0,0 1,39 25 Z" />
+        android:strokeWidth="3.2"
+        android:pathData="M34,42 L74,42 A12,12 0,0 1,86 54 A12,12 0,0 1,74 66 L34,66 A12,12 0,0 1,22 54 A12,12 0,0 1,34 42 Z" />
+    <!-- Camera lens dot on left -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M41.5,34.5 L66.5,34.5 A5.5,5.5 0,0 1,72 40 A5.5,5.5 0,0 1,66.5 45.5 L41.5,45.5 A5.5,5.5 0,0 1,36 40 A5.5,5.5 0,0 1,41.5 34.5 Z" />
+        android:pathData="M34,51 A3,3 0,1 0,34 57 A3,3 0,1 0,34 51 Z" />
+    <!-- Mini equalizer waveform inside right side of pill -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M56,51 h2 v6 h-2 z M60,48.5 h2 v11 h-2 z M64,50 h2 v8 h-2 z M68,47 h2 v14 h-2 z M72,50.5 h2 v7 h-2 z M76,52.5 h2 v3 h-2 z" />
 </vector>
