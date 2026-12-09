@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.8",
-  "versionName": "1.0.8",
-  "versionCode": 9,
-  "releaseTitle": "Dynamic Island v1.0.8 — Ultra-Sharp App Logo & Complete Store Showcase",
-  "changelog": "• Updated official Dynamic Island app logo across all launcher densities (mdpi–xxxhdpi), 1024x1024 Adaptive Icon foreground (sharp even on large tablets/screens), and Android 13+ themed monochrome vector icon\n• Published 20 Play Store-style visual showcase cards and complete screen-by-screen feature walkthrough in the GitHub repository README",
-  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.8/DynamicIsland-v1.0.8-arm64-v8a.apk",
-  "apkSizeBytesArm64": 96879374,
-  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.8/DynamicIsland-v1.0.8-armeabi-v7a.apk",
-  "apkSizeBytesArmv7": 88458024,
-  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.8/DynamicIsland-v1.0.8-arm64-v8a.apk",
-  "apkSizeBytes": 96879374,
-  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.8"
+  "tagName": "v1.0.9",
+  "versionName": "1.0.9",
+  "versionCode": 10,
+  "releaseTitle": "Dynamic Island v1.0.9 — 8 Designer App & Hub UI Themes + Stopped Music Pill Fix",
+  "changelog": "• Fixed stopped/paused music icon staying stuck on the Dynamic Island pill — music artwork & equalizer now automatically disappear when playback stops or pauses and reappear immediately when playing\n• Added 8 brand-new Designer UI Kit themes (Blush Clay, Nordic Slate, Liquid Glass, Sage Dune, Coral OS, Solar Neo, Olive Kit, Calm Forest) alongside Crest Slate & 14 classic palettes (23 total)\n• Added dedicated Customize -> App & Hub UI Themes studio with live preview — selecting any theme transforms BOTH the entire app and the Floating Dynamic Island Expanded Hub instantly",
+  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.9/DynamicIsland-v1.0.9-arm64-v8a.apk",
+  "apkSizeBytesArm64": 96908046,
+  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.9/DynamicIsland-v1.0.9-armeabi-v7a.apk",
+  "apkSizeBytesArmv7": 88486696,
+  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.9/DynamicIsland-v1.0.9-arm64-v8a.apk",
+  "apkSizeBytes": 96908046,
+  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.9"
 }

@@ -62,12 +62,14 @@ import com.island.dynamic.domain.model.IslandProfile
 import com.island.dynamic.domain.model.IslandScreenEdge
 import com.island.dynamic.domain.model.IslandSettings
 import com.island.dynamic.tools.hub.ToolHubManager
+import com.island.dynamic.ui.hub.ClassicThemeSwatchTile
 import com.island.dynamic.ui.hub.CrestCard
 import com.island.dynamic.ui.hub.CrestChip
 import com.island.dynamic.ui.hub.CrestInputField
 import com.island.dynamic.ui.hub.CrestIosSwitch
 import com.island.dynamic.ui.hub.CrestPrimaryButton
 import com.island.dynamic.ui.hub.CrestTokens
+import com.island.dynamic.ui.hub.DesignerThemeKitCard
 import com.island.dynamic.ui.hub.HubDockStyleLivePlayground
 import com.island.dynamic.ui.hub.LocalCrestPalette
 import com.island.dynamic.ui.hub.resolveCrestPalette
@@ -532,53 +534,58 @@ private fun SettingsSectionDetail(
                 }
 
                 CrestCard {
-                    Text("Theme Palette (${settings.hubColorPreset.displayName})", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Designer UI Kits (${settings.hubColorPreset.displayName})",
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Applies across the entire app & Floating Dynamic Island Hub",
+                        color = palette.textSecondary,
+                        fontSize = 10.5.sp
+                    )
                     Spacer(Modifier.height(8.dp))
-                    CrestColorPreset.entries.chunked(3).forEach { rowPresets ->
-                        Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    CrestColorPreset.designerKits.chunked(2).forEach { rowPresets ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             rowPresets.forEach { preset ->
-                                val selected = settings.hubColorPreset == preset
-                                val bg = Color(preset.bgHex)
-                                val card = Color(preset.cardHex)
-                                val acc = Color(preset.accentHex)
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(bg)
-                                        .border(
-                                            width = if (selected) 2.dp else 1.dp,
-                                            color = if (selected) acc else Color(0xFF475569).copy(alpha = 0.4f),
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable { update { it.copy(hubColorPreset = preset) } }
-                                        .padding(7.dp)
-                                ) {
-                                    // Miniature Crest preview card (`sheet_05` - `06`)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(22.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(card)
-                                            .padding(horizontal = 5.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.size(6.dp).clip(CircleShape).background(acc))
-                                            Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(acc.copy(alpha = 0.35f)))
-                                        }
-                                    }
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(
-                                        preset.displayName,
-                                        color = if (preset.isLight) Color(0xFF111827) else Color(0xFFF3F4F6),
-                                        fontSize = 10.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
+                                DesignerThemeKitCard(
+                                    preset = preset,
+                                    selected = settings.hubColorPreset == preset,
+                                    isMaterial = settings.hubStyleMode == CrestVisualStyle.MATERIAL,
+                                    pureBlack = settings.hubPureBlack,
+                                    onClick = { update { it.copy(hubColorPreset = preset) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowPresets.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Classic & Developer Palettes",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    CrestColorPreset.classicPalettes.chunked(3).forEach { rowPresets ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            rowPresets.forEach { preset ->
+                                ClassicThemeSwatchTile(
+                                    preset = preset,
+                                    selected = settings.hubColorPreset == preset,
+                                    isMaterial = settings.hubStyleMode == CrestVisualStyle.MATERIAL,
+                                    pureBlack = settings.hubPureBlack,
+                                    onClick = { update { it.copy(hubColorPreset = preset) } },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             repeat(3 - rowPresets.size) { Spacer(Modifier.weight(1f)) }
                         }

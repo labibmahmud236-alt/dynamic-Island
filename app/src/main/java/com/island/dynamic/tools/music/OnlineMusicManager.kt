@@ -820,6 +820,7 @@ class OnlineMusicManager @Inject constructor(
                 playbackError = message
             )
         }
+        removeOwnIslandActivityIfOwned()
     }
 
     internal fun onServiceTrackEnded() {
@@ -855,6 +856,15 @@ class OnlineMusicManager @Inject constructor(
             return
         }
 
+        // Only keep the Dynamic Island music pill visible while playback is actually running
+        // (or temporarily while the expanded media card is actively open).
+        val inExpandedPlayer = coordinator.uiState.value.presentationMode ==
+            com.island.dynamic.domain.model.IslandPresentationMode.EXPANDED_ACTIVITY
+        if (!isPlaying && !inExpandedPlayer) {
+            removeOwnIslandActivityIfOwned()
+            return
+        }
+
         val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
         val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
         val st = _state.value
@@ -867,6 +877,12 @@ class OnlineMusicManager @Inject constructor(
                 if (bmp != null && _state.value.currentTrack?.videoId == track.videoId) {
                     cachedArtBytes = Formatters.bitmapToCompressedBytes(bmp, maxDimensionPx = 192)
                     val curSt = _state.value
+                    val stillExpanded = coordinator.uiState.value.presentationMode ==
+                        com.island.dynamic.domain.model.IslandPresentationMode.EXPANDED_ACTIVITY
+                    if (!curSt.isPlaying && !stillExpanded) {
+                        removeOwnIslandActivityIfOwned()
+                        return@launch
+                    }
                     coordinator.upsertLiveActivity(
                         LiveActivityItem.MediaActivity(
                             packageName = context.packageName,

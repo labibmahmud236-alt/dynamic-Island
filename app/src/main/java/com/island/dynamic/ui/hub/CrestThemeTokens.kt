@@ -87,8 +87,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -101,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.island.dynamic.MainActivity
 import com.island.dynamic.domain.model.CrestColorPreset
+import com.island.dynamic.domain.model.CrestSurfaceStyle
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.HubOverlayAction
 import com.island.dynamic.domain.model.HubToolId
@@ -109,6 +112,7 @@ import java.util.Locale
 
 data class CrestPalette(
     val bg: Color,
+    val bgGradientEnd: Color,
     val card: Color,
     val cardElevated: Color,
     val border: Color,
@@ -127,68 +131,124 @@ data class CrestPalette(
     val sliderTrack: Color,
     val isLight: Boolean,
     val isMaterial: Boolean,
-    val cardCornerDp: Int
-)
+    val cardCornerDp: Int,
+    val surfaceStyle: CrestSurfaceStyle = CrestSurfaceStyle.STANDARD
+) {
+    fun ambientBackgroundBrush(): Brush = when (surfaceStyle) {
+        CrestSurfaceStyle.LIQUID_GLASS -> Brush.linearGradient(
+            colors = listOf(bg, bgGradientEnd, Color(0xFFE6F2FA))
+        )
+        CrestSurfaceStyle.CYBER_GLOW -> Brush.verticalGradient(
+            colors = listOf(bg, bgGradientEnd)
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(bg, bgGradientEnd)
+        )
+    }
+}
 
-fun resolveCrestPalette(settings: IslandSettings): CrestPalette {
-    val preset = settings.hubColorPreset
-    val isMaterial = settings.hubStyleMode == CrestVisualStyle.MATERIAL
-    val baseBg = if (!preset.isLight && settings.hubPureBlack) Color(0xFF000000) else Color(preset.bgHex)
-    val cardBg = if (!preset.isLight && settings.hubPureBlack) Color(0xFF0D0E10) else Color(preset.cardHex)
+private fun Long.toColorOr(fallback: Color): Color =
+    if (this != 0L) Color(this) else fallback
+
+fun resolveCrestPalette(settings: IslandSettings): CrestPalette =
+    resolveCrestPaletteForPreset(
+        preset = settings.hubColorPreset,
+        isMaterial = settings.hubStyleMode == CrestVisualStyle.MATERIAL,
+        pureBlackDark = settings.hubPureBlack
+    )
+
+fun resolveCrestPaletteForPreset(
+    preset: CrestColorPreset,
+    isMaterial: Boolean = false,
+    pureBlackDark: Boolean = false
+): CrestPalette {
+    val usePureBlack = !preset.isLight && pureBlackDark
+    val baseBg = if (usePureBlack) Color(0xFF000000) else Color(preset.bgHex)
+    val bgEnd = if (usePureBlack) Color(0xFF050608) else preset.bgGradientEndHex.toColorOr(baseBg)
+    val cardBg = if (usePureBlack) Color(0xFF0D0E10) else Color(preset.cardHex)
     val accent = Color(preset.accentHex)
+    val defaultAccentFg = if (accent.luminance() > 0.48f) Color(0xFF14171A) else Color(0xFFFFFFFF)
+    val accentFg = preset.accentFgHex.toColorOr(defaultAccentFg)
+    val secondaryAccent = preset.secondaryAccentHex.toColorOr(
+        if (preset.isLight) Color(0xFF0284C7) else Color(0xFF38BDF8)
+    )
+    val cornerDp = when {
+        isMaterial -> 20
+        preset.surfaceStyle == CrestSurfaceStyle.NEUMORPHIC_SOFT -> 18
+        preset.surfaceStyle == CrestSurfaceStyle.LIQUID_GLASS -> 18
+        preset.surfaceStyle == CrestSurfaceStyle.BOTANICAL_SOFT -> 16
+        else -> 14
+    }
 
     return if (preset.isLight) {
+        val cardElev = preset.cardElevatedHex.toColorOr(Color(0xFFE6E9EF))
+        val borderCol = preset.borderHex.toColorOr(Color(0xFFD1D5DB))
+        val textPri = preset.textPrimaryHex.toColorOr(Color(0xFF111827))
+        val textSec = preset.textSecondaryHex.toColorOr(Color(0xFF4B5563))
+        val textMut = preset.textMutedHex.toColorOr(Color(0xFF6B7280))
+        val toggleCol = preset.toggleHex.toColorOr(Color(0xFF16A34A))
+        val sliderTrk = preset.sliderTrackHex.toColorOr(borderCol)
         CrestPalette(
             bg = baseBg,
+            bgGradientEnd = bgEnd,
             card = cardBg,
-            cardElevated = Color(0xFFE5E7EB),
-            border = Color(0xFFD1D5DB),
-            textPrimary = Color(0xFF111827),
-            textSecondary = Color(0xFF4B5563),
-            textMuted = Color(0xFF6B7280),
-            activePillBg = Color(0xFF111827),
-            activePillFg = Color(0xFFFFFFFF),
-            tabActiveBg = Color(0xFFE2E6EC),
+            cardElevated = cardElev,
+            border = borderCol,
+            textPrimary = textPri,
+            textSecondary = textSec,
+            textMuted = textMut,
+            activePillBg = accent,
+            activePillFg = accentFg,
+            tabActiveBg = cardElev,
             tabActiveIndicator = accent,
-            toggleGreen = Color(0xFF16A34A),
-            accentBlue = Color(0xFF0284C7),
+            toggleGreen = toggleCol,
+            accentBlue = secondaryAccent,
             accentRed = Color(0xFFDC2626),
-            accentAmber = Color(0xFFD97706),
-            sliderFill = Color(0xFF1F2937),
-            sliderTrack = Color(0xFFD1D5DB),
+            accentAmber = if (preset == CrestColorPreset.SOLAR_NEO || preset == CrestColorPreset.SAGE_DUNE || preset == CrestColorPreset.BLUSH_CLAY) accent else Color(0xFFD97706),
+            sliderFill = accent,
+            sliderTrack = sliderTrk,
             isLight = true,
             isMaterial = isMaterial,
-            cardCornerDp = if (isMaterial) 20 else 14
+            cardCornerDp = cornerDp,
+            surfaceStyle = preset.surfaceStyle
         )
     } else {
+        val fallbackElevated = Color(
+            red = (cardBg.red + 0.055f).coerceAtMost(1f),
+            green = (cardBg.green + 0.055f).coerceAtMost(1f),
+            blue = (cardBg.blue + 0.065f).coerceAtMost(1f),
+            alpha = 1f
+        )
+        val cardElev = if (usePureBlack) Color(0xFF17191D) else preset.cardElevatedHex.toColorOr(fallbackElevated)
+        val borderCol = if (usePureBlack) Color(0xFF282D34) else preset.borderHex.toColorOr(Color(0xFF394148))
+        val textPri = preset.textPrimaryHex.toColorOr(Color(0xFFF3F4F6))
+        val textSec = preset.textSecondaryHex.toColorOr(Color(0xFF9EA6AF))
+        val textMut = preset.textMutedHex.toColorOr(Color(0xFF707982))
+        val toggleCol = preset.toggleHex.toColorOr(Color(0xFF34D399))
+        val sliderTrk = if (usePureBlack) Color(0xFF23272D) else preset.sliderTrackHex.toColorOr(Color(0xFF363D43))
         CrestPalette(
             bg = baseBg,
+            bgGradientEnd = bgEnd,
             card = cardBg,
-            cardElevated = Color(preset.cardHex).let {
-                Color(
-                    red = (it.red + 0.05f).coerceAtMost(1f),
-                    green = (it.green + 0.05f).coerceAtMost(1f),
-                    blue = (it.blue + 0.06f).coerceAtMost(1f),
-                    alpha = 1f
-                )
-            },
-            border = Color(0xFF394148),
-            textPrimary = Color(0xFFF3F4F6),
-            textSecondary = Color(0xFF9EA6AF),
-            textMuted = Color(0xFF707982),
+            cardElevated = cardElev,
+            border = borderCol,
+            textPrimary = textPri,
+            textSecondary = textSec,
+            textMuted = textMut,
             activePillBg = accent,
-            activePillFg = Color(0xFF14171A),
-            tabActiveBg = Color(0xFF3D444B),
+            activePillFg = accentFg,
+            tabActiveBg = cardElev,
             tabActiveIndicator = accent,
-            toggleGreen = Color(0xFF34D399),
-            accentBlue = Color(0xFF38BDF8),
+            toggleGreen = toggleCol,
+            accentBlue = secondaryAccent,
             accentRed = Color(0xFFF87171),
-            accentAmber = Color(0xFFEAD196),
-            sliderFill = Color(0xFFEDE0C4),
-            sliderTrack = Color(0xFF363D43),
+            accentAmber = if (preset == CrestColorPreset.CORAL_OS) accent else Color(0xFFEAD196),
+            sliderFill = accent,
+            sliderTrack = sliderTrk,
             isLight = false,
             isMaterial = isMaterial,
-            cardCornerDp = if (isMaterial) 20 else 14
+            cardCornerDp = cornerDp,
+            surfaceStyle = if (usePureBlack) CrestSurfaceStyle.STANDARD else preset.surfaceStyle
         )
     }
 }
@@ -282,11 +342,44 @@ fun CrestCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val p = LocalCrestPalette.current
+    val shape = RoundedCornerShape(p.cardCornerDp.dp)
+    val borderStroke = when (p.surfaceStyle) {
+        CrestSurfaceStyle.WIREFRAME_MATTE -> BorderStroke(1.15.dp, borderColor.copy(alpha = 0.85f))
+        CrestSurfaceStyle.LIQUID_GLASS -> BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.92f),
+                    p.activePillBg.copy(alpha = 0.35f),
+                    p.accentBlue.copy(alpha = 0.45f)
+                )
+            )
+        )
+        CrestSurfaceStyle.CYBER_GLOW -> BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    p.activePillBg.copy(alpha = 0.42f),
+                    borderColor.copy(alpha = 0.72f)
+                )
+            )
+        )
+        CrestSurfaceStyle.NEUMORPHIC_SOFT -> BorderStroke(1.dp, Color.White.copy(alpha = 0.78f))
+        CrestSurfaceStyle.BOTANICAL_SOFT -> BorderStroke(1.dp, borderColor.copy(alpha = 0.88f))
+        CrestSurfaceStyle.STANDARD -> BorderStroke(1.dp, borderColor.copy(alpha = if (p.isLight) 0.9f else 0.55f))
+    }
+    val elevation = when (p.surfaceStyle) {
+        CrestSurfaceStyle.NEUMORPHIC_SOFT -> 3.dp
+        CrestSurfaceStyle.LIQUID_GLASS -> 2.5.dp
+        CrestSurfaceStyle.BOTANICAL_SOFT -> 1.5.dp
+        else -> 0.dp
+    }
     Surface(
         modifier = modifier,
         color = containerColor,
-        shape = RoundedCornerShape(p.cardCornerDp.dp),
-        border = BorderStroke(1.dp, borderColor.copy(alpha = if (p.isLight) 0.9f else 0.55f))
+        shape = shape,
+        border = borderStroke,
+        shadowElevation = elevation
     ) {
         Column(modifier = Modifier.padding(padding), content = content)
     }

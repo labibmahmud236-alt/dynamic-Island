@@ -322,7 +322,7 @@ private fun DynamicIslandRoot(
                                         label = { Text(stringResource(tab.labelRes), fontSize = 10.sp, maxLines = 1) },
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = palette.activePillFg,
-                                            selectedTextColor = palette.activePillBg,
+                                            selectedTextColor = if (palette.isLight) palette.textPrimary else palette.activePillBg,
                                             indicatorColor = palette.activePillBg,
                                             unselectedIconColor = palette.textSecondary,
                                             unselectedTextColor = palette.textSecondary
@@ -336,7 +336,7 @@ private fun DynamicIslandRoot(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(palette.bg)
+                            .background(palette.ambientBackgroundBrush())
                             .padding(innerPadding)
                     ) {
                         when (currentTab) {
@@ -381,7 +381,7 @@ private fun DynamicIslandRoot(
                                     selectedTabIndex = settingsSubTab,
                                     modifier = Modifier.fillMaxWidth(),
                                     containerColor = palette.card,
-                                    contentColor = palette.activePillBg,
+                                    contentColor = if (palette.isLight) palette.textPrimary else palette.activePillBg,
                                     indicator = { tabPositions ->
                                         if (settingsSubTab < tabPositions.size) {
                                             TabRowDefaults.SecondaryIndicator(

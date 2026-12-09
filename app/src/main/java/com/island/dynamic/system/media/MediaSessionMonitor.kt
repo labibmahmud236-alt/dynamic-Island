@@ -142,7 +142,8 @@ class MediaSessionMonitor @Inject constructor(
             return
         }
         val preferred = controllers.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
+            val st = it.playbackState?.state
+            st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
         } ?: controllers.first()
 
         if (activeController?.sessionToken == preferred.sessionToken) {
@@ -169,11 +170,19 @@ class MediaSessionMonitor @Inject constructor(
         val playback = controller.playbackState
 
         val state = playback?.state ?: PlaybackState.STATE_NONE
-        if (state == PlaybackState.STATE_NONE || state == PlaybackState.STATE_STOPPED) {
-            if (metadata == null) {
-                coordinator.removeLiveActivity("media_active")
-                return
-            }
+        val isPlaying = state == PlaybackState.STATE_PLAYING
+        val isActivelyPlaying = isPlaying || state == PlaybackState.STATE_BUFFERING
+        val inExpandedPlayer = coordinator.uiState.value.presentationMode == IslandPresentationMode.EXPANDED_ACTIVITY
+
+        // Never leave a stopped/paused music icon stuck on the collapsed Dynamic Island pill.
+        // Only show active playback on the pill; allow paused state temporarily while user is
+        // actively interacting inside the expanded media card, then clear on stop or collapse.
+        val isHardStopped = state == PlaybackState.STATE_NONE ||
+            state == PlaybackState.STATE_STOPPED ||
+            state == PlaybackState.STATE_ERROR
+        if (isHardStopped || (!isActivelyPlaying && !inExpandedPlayer)) {
+            coordinator.removeLiveActivity("media_active")
+            return
         }
 
         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
@@ -185,7 +194,6 @@ class MediaSessionMonitor @Inject constructor(
             ?: ""
         val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
         val position = (playback?.position ?: 0L).coerceAtLeast(0L)
-        val isPlaying = state == PlaybackState.STATE_PLAYING
 
         val pkg = controller.packageName
         val appName = runCatching {
@@ -203,19 +211,31 @@ class MediaSessionMonitor @Inject constructor(
 
         val artKey = (title.hashCode() * 31) + (artBitmap?.width ?: 0) + (artBitmap?.height ?: 0)
         if (artBitmap != null && artKey != cachedArtHash) {
+            val expectedToken = controller.sessionToken
             scope.launch {
                 val (bytes, accent) = extractArtAndColor(artBitmap)
                 cachedArtHash = artKey
                 cachedArtBytes = bytes
                 cachedAccentArgb = accent
+                // Re-check live state after async decode so stopped/paused media is never resurrected
+                val liveCtrl = activeController
+                if (liveCtrl == null || liveCtrl.sessionToken != expectedToken) return@launch
+                val liveState = liveCtrl.playbackState?.state ?: PlaybackState.STATE_NONE
+                val livePlaying = liveState == PlaybackState.STATE_PLAYING
+                val liveActive = livePlaying || liveState == PlaybackState.STATE_BUFFERING
+                val stillExpanded = coordinator.uiState.value.presentationMode == IslandPresentationMode.EXPANDED_ACTIVITY
+                if (!liveActive && !stillExpanded) {
+                    coordinator.removeLiveActivity("media_active")
+                    return@launch
+                }
                 pushMediaActivity(
                     pkg = pkg,
                     appName = appName,
                     title = title,
                     artist = artist,
                     artBytes = bytes,
-                    isPlaying = isPlaying,
-                    position = position,
+                    isPlaying = livePlaying,
+                    position = (liveCtrl.playbackState?.position ?: position).coerceAtLeast(0L),
                     duration = duration,
                     accent = accent,
                     outputDevice = outputDevice,

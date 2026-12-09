@@ -100,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -126,6 +127,7 @@ import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandNotification
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandSettings
+import com.island.dynamic.domain.model.IslandThemeStyle
 import com.island.dynamic.domain.model.IslandUiState
 import com.island.dynamic.domain.model.LandscapeBehavior
 import com.island.dynamic.domain.model.LiveActivityItem
@@ -195,7 +197,49 @@ fun DynamicIslandSurface(
         else -> null
     }
 
-    val visuals = rememberResolvedIslandVisuals(settings = settings, dynamicAccentArgb = dynamicAccent)
+    val baseVisuals = rememberResolvedIslandVisuals(settings = settings, dynamicAccentArgb = dynamicAccent)
+    val hubPalette = remember(
+        settings.hubColorPreset,
+        settings.hubStyleMode,
+        settings.hubPureBlack
+    ) {
+        com.island.dynamic.ui.hub.resolveCrestPalette(settings)
+    }
+    // When the Expanded Tool-Hub is open, harmonize its container & rim with the selected App & Hub UI Theme
+    // while preserving explicit custom island borders (Gradient Stroke, Neon Glow, White Stroke, Glass Blur).
+    val visuals = if (mode == IslandPresentationMode.EXPANDED_HUB) {
+        val preserveCustomBorder = settings.themeStyle == IslandThemeStyle.GRADIENT_STROKE ||
+            settings.themeStyle == IslandThemeStyle.GLOW_NEON ||
+            settings.themeStyle == IslandThemeStyle.BLACK_WHITE_STROKE
+        val themedBorderBrush = when (hubPalette.surfaceStyle) {
+            com.island.dynamic.domain.model.CrestSurfaceStyle.LIQUID_GLASS -> Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    hubPalette.activePillBg.copy(alpha = 0.55f),
+                    hubPalette.accentBlue.copy(alpha = 0.65f)
+                )
+            )
+            com.island.dynamic.domain.model.CrestSurfaceStyle.WIREFRAME_MATTE -> Brush.linearGradient(
+                listOf(hubPalette.border, hubPalette.border.copy(alpha = 0.78f))
+            )
+            com.island.dynamic.domain.model.CrestSurfaceStyle.CYBER_GLOW -> Brush.linearGradient(
+                listOf(hubPalette.activePillBg.copy(alpha = 0.75f), hubPalette.border)
+            )
+            else -> Brush.linearGradient(
+                listOf(hubPalette.border.copy(alpha = 0.9f), hubPalette.activePillBg.copy(alpha = 0.45f))
+            )
+        }
+        baseVisuals.copy(
+            containerBrush = hubPalette.ambientBackgroundBrush(),
+            contentColor = hubPalette.textPrimary,
+            secondaryTextColor = hubPalette.textSecondary,
+            accentColor = hubPalette.activePillBg,
+            borderBrush = if (preserveCustomBorder) baseVisuals.borderBrush else themedBorderBrush,
+            borderWidth = if (preserveCustomBorder) baseVisuals.borderWidth else 1.25.dp
+        )
+    } else {
+        baseVisuals
+    }
 
     val (targetWidth, targetHeight, targetCorner) = computeTargetIslandBoxSize(
         uiState = uiState,

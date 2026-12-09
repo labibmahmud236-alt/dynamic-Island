@@ -38,6 +38,8 @@ import com.island.dynamic.domain.model.IslandUiState
 import com.island.dynamic.domain.model.LandscapeBehavior
 import com.island.dynamic.system.cutout.CutoutDetector
 import com.island.dynamic.tools.hub.ToolHubManager
+import com.island.dynamic.ui.hub.LocalCrestPalette
+import com.island.dynamic.ui.hub.resolveCrestPalette
 import com.island.dynamic.ui.theme.DynamicIslandTheme
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -263,11 +265,20 @@ class OverlayWindowHost @Inject constructor(
                 ) / density
                 val islandRightDp = islandLeftDp + (totalWpx / density)
 
+                val palette = remember(
+                    settings.hubColorPreset,
+                    settings.hubStyleMode,
+                    settings.hubPureBlack
+                ) {
+                    resolveCrestPalette(settings)
+                }
+
                 CompositionLocalProvider(
                     LocalContext provides localized,
-                    LocalConfiguration provides localized.resources.configuration
+                    LocalConfiguration provides localized.resources.configuration,
+                    LocalCrestPalette provides palette
                 ) {
-                    DynamicIslandTheme {
+                    DynamicIslandTheme(palette = palette) {
                         StatusBarOverlayContent(
                             statusBar = state.statusBar,
                             settings = settings,
@@ -309,11 +320,19 @@ class OverlayWindowHost @Inject constructor(
                 val localized = remember(state.settings.appLanguage) {
                     LocaleHelper.localizedContext(appContext, state.settings.appLanguage)
                 }
+                val palette = remember(
+                    state.settings.hubColorPreset,
+                    state.settings.hubStyleMode,
+                    state.settings.hubPureBlack
+                ) {
+                    resolveCrestPalette(state.settings)
+                }
                 CompositionLocalProvider(
                     LocalContext provides localized,
-                    LocalConfiguration provides localized.resources.configuration
+                    LocalConfiguration provides localized.resources.configuration,
+                    LocalCrestPalette provides palette
                 ) {
-                    DynamicIslandTheme {
+                    DynamicIslandTheme(palette = palette) {
                         val isCollapsedMode = state.presentationMode == IslandPresentationMode.IDLE ||
                             state.presentationMode == IslandPresentationMode.COMPACT_ACTIVITY
                         Box(

@@ -243,12 +243,21 @@ fun OverviewToolTab(
         // Side-by-side Focus & Keep awake pills (`t_001.jpg`)
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
             CrestCard(
-                containerColor = if (uiState.quickControls.dndEnabled) Color(0xFF2D254E) else palette.card,
+                containerColor = if (uiState.quickControls.dndEnabled) {
+                    if (palette.isLight) palette.activePillBg.copy(alpha = 0.16f) else Color(0xFF2D254E)
+                } else palette.card,
                 padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f).clickable { hub.sendQuickToggle(QuickToggleCommand.DND_TOGGLE) }
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Icon(Icons.Rounded.DoNotDisturbOn, null, tint = if (uiState.quickControls.dndEnabled) Color(0xFFA78BFA) else palette.textSecondary, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.DoNotDisturbOn,
+                        null,
+                        tint = if (uiState.quickControls.dndEnabled) {
+                            if (palette.isLight) palette.activePillBg else Color(0xFFA78BFA)
+                        } else palette.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Column {
                         Text("Focus", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         Text(if (uiState.quickControls.dndEnabled) "On" else "Off", color = palette.textMuted, fontSize = 10.sp)
@@ -256,7 +265,9 @@ fun OverviewToolTab(
                 }
             }
             CrestCard(
-                containerColor = if (uiState.isKeepAwakeActive) Color(0xFF143528) else palette.card,
+                containerColor = if (uiState.isKeepAwakeActive) {
+                    if (palette.isLight) palette.toggleGreen.copy(alpha = 0.16f) else Color(0xFF143528)
+                } else palette.card,
                 padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f).clickable { hub.sendQuickToggle(QuickToggleCommand.KEEP_AWAKE) }
             ) {
@@ -600,7 +611,7 @@ fun TimerToolTab(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(palette.accentAmber)
+                        .background(palette.activePillBg)
                         .clickable {
                             if (activeTimer == null) {
                                 hub.coordinator.startTimer("Focus", uiState.settings.pomodoroFocusMinutes * 60)
@@ -613,7 +624,7 @@ fun TimerToolTab(
                     Icon(
                         if (activeTimer == null || activeTimer.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                         null,
-                        tint = Color(0xFF141618),
+                        tint = palette.activePillFg,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1059,8 +1070,8 @@ fun ShelfToolTab(
             leadingExtra = {
                 CrestPrimaryButton(
                     text = if (lan.running) "Stop QR" else "Send to phone",
-                    containerColor = palette.accentAmber,
-                    contentColor = Color(0xFF141618),
+                    containerColor = palette.activePillBg,
+                    contentColor = palette.activePillFg,
                     onClick = {
                         if (lan.running) hub.shelfManager.stopLanShareServer()
                         else hub.shelfManager.startLanShareServer(items)

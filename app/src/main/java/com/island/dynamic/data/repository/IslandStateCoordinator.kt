@@ -478,13 +478,31 @@ class IslandStateCoordinator @Inject constructor(
 
     fun collapseToCompactOrIdle() {
         bannerAutoCollapseJob?.cancel()
+        // Never keep a paused/stopped music activity on the collapsed Dynamic Island pill
+        val prunedPausedMedia = activitiesMap.entries.removeIf { (_, item) ->
+            item is LiveActivityItem.MediaActivity && !item.isPlaying
+        }
+        val sorted = activitiesMap.values.sortedByDescending { it.priority }
+        val rotated = if (sorted.size > 1) {
+            val shift = ((activityRotationOffset % sorted.size) + sorted.size) % sorted.size
+            sorted.drop(shift) + sorted.take(shift)
+        } else {
+            sorted
+        }
+        val nextPrimary = if (prunedPausedMedia) rotated.getOrNull(0) else null
+        val nextSecondary = if (prunedPausedMedia) rotated.getOrNull(1) else null
+
         _uiState.update { state ->
-            val target = if (state.primaryActivity != null) {
+            val effectivePrimary = if (prunedPausedMedia) nextPrimary else state.primaryActivity
+            val effectiveSecondary = if (prunedPausedMedia) nextSecondary else state.secondaryActivity
+            val target = if (effectivePrimary != null) {
                 IslandPresentationMode.COMPACT_ACTIVITY
             } else {
                 IslandPresentationMode.IDLE
             }
             state.copy(
+                primaryActivity = effectivePrimary,
+                secondaryActivity = effectiveSecondary,
                 presentationMode = target,
                 activeBannerNotification = null,
                 replyInputTargetKey = null
@@ -816,6 +834,15 @@ class IslandStateCoordinator @Inject constructor(
         // Prune expired external live activities
         activitiesMap.entries.removeIf { (_, item) ->
             item is LiveActivityItem.ExternalLiveActivity && item.expiresAtMs > 0L && item.expiresAtMs < now
+        }
+        // Prune paused/stopped media whenever not actively viewing the Expanded Activity card
+        // so stopped music never lingers on the compact Dynamic Island pill.
+        val allowPausedMedia = preferredMode == IslandPresentationMode.EXPANDED_ACTIVITY ||
+            _uiState.value.presentationMode == IslandPresentationMode.EXPANDED_ACTIVITY
+        if (!allowPausedMedia) {
+            activitiesMap.entries.removeIf { (_, item) ->
+                item is LiveActivityItem.MediaActivity && !item.isPlaying
+            }
         }
 
         val sorted = activitiesMap.values.sortedByDescending { it.priority }

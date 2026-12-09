@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.island.dynamic.R
 import com.island.dynamic.domain.model.BatteryIconStyle
+import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.DoubleTapAction
 import com.island.dynamic.domain.model.HubDockStyle
 import com.island.dynamic.domain.model.HubIconStyle
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.TouchApp
@@ -81,6 +83,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.island.dynamic.overlay.displayName
 import com.island.dynamic.ui.components.LivePreviewBanner
+import com.island.dynamic.ui.hub.AppThemeLivePreviewCard
+import com.island.dynamic.ui.hub.AppThemeStyleOptionsCard
+import com.island.dynamic.ui.hub.ClassicThemeSwatchTile
+import com.island.dynamic.ui.hub.DesignerThemeKitCard
 import com.island.dynamic.ui.hub.HubDockStyleLivePlayground
 import com.island.dynamic.ui.hub.HubDockStylePreviewCard
 import com.island.dynamic.ui.hub.HubIconStylePreviewCard
@@ -91,6 +97,7 @@ import kotlin.math.roundToInt
 
 private enum class CustomizePage {
     HOME,
+    APP_UI_THEME,
     DIMENSIONS,
     THEMES,
     HUB_DOCK_STYLE,
@@ -137,6 +144,14 @@ fun CustomizationScreen(
     }
 
     val categories = listOf(
+        CustomizeCategoryMeta(
+            page = CustomizePage.APP_UI_THEME,
+            titleRes = R.string.section_app_ui_themes,
+            subtitleRes = R.string.cust_cat_app_ui_themes_sub,
+            badgeText = "${CrestColorPreset.entries.size} • ${settings.hubColorPreset.displayName}",
+            icon = Icons.Rounded.ColorLens,
+            accentColor = Color(0xFFF97316)
+        ),
         CustomizeCategoryMeta(
             page = CustomizePage.DIMENSIONS,
             titleRes = R.string.section_dimensions,
@@ -232,8 +247,11 @@ fun CustomizationScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         // Pinned Live Preview at top so every slider/theme tweak renders immediately
-        // (Hidden on Hub Dock / Icon Style pages so the dedicated interactive Dock Playground gets full room)
-        if (currentPage != CustomizePage.HUB_DOCK_STYLE && currentPage != CustomizePage.HUB_ICON_STYLE) {
+        // (Hidden on Hub Dock / Icon Style / App UI Theme pages so each dedicated gallery gets full room)
+        if (currentPage != CustomizePage.HUB_DOCK_STYLE &&
+            currentPage != CustomizePage.HUB_ICON_STYLE &&
+            currentPage != CustomizePage.APP_UI_THEME
+        ) {
             LivePreviewBanner(
                 uiState = uiState,
                 callbacks = viewModel.previewCallbacks,
@@ -290,6 +308,96 @@ fun CustomizationScreen(
                     )
                 }
                 item { Spacer(Modifier.height(12.dp)) }
+            }
+
+            // App & Floating Hub UI Themes (Crest Default + 8 Designer UI Kits + 14 Classic Palettes)
+            if (currentPage == CustomizePage.APP_UI_THEME) {
+                item(key = "app_theme_live_preview") {
+                    AppThemeLivePreviewCard(
+                        activePreset = settings.hubColorPreset,
+                        styleMode = settings.hubStyleMode,
+                        pureBlack = settings.hubPureBlack
+                    )
+                }
+                item(key = "app_theme_designer_header") {
+                    Text(
+                        text = "Designer UI Kits (${CrestColorPreset.designerKits.size}) — transforms the entire App & Floating Dynamic Island Hub instantly",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                    )
+                }
+                items(
+                    items = CrestColorPreset.designerKits.chunked(2),
+                    key = { row -> "designer_" + row.joinToString("_") { it.name } }
+                ) { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            DesignerThemeKitCard(
+                                preset = preset,
+                                selected = settings.hubColorPreset == preset,
+                                isMaterial = settings.hubStyleMode == com.island.dynamic.domain.model.CrestVisualStyle.MATERIAL,
+                                pureBlack = settings.hubPureBlack,
+                                onClick = {
+                                    viewModel.updateSettings { it.copy(hubColorPreset = preset) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowPresets.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                item(key = "app_theme_style_opts") {
+                    AppThemeStyleOptionsCard(
+                        styleMode = settings.hubStyleMode,
+                        pureBlack = settings.hubPureBlack,
+                        onSelectStyle = { st ->
+                            viewModel.updateSettings { it.copy(hubStyleMode = st) }
+                        },
+                        onTogglePureBlack = { enabled ->
+                            viewModel.updateSettings { it.copy(hubPureBlack = enabled) }
+                        }
+                    )
+                }
+                item(key = "app_theme_classic_header") {
+                    Text(
+                        text = "Classic & Developer Palettes (${CrestColorPreset.classicPalettes.size})",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                    )
+                }
+                items(
+                    items = CrestColorPreset.classicPalettes.chunked(3),
+                    key = { row -> "classic_" + row.joinToString("_") { it.name } }
+                ) { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            ClassicThemeSwatchTile(
+                                preset = preset,
+                                selected = settings.hubColorPreset == preset,
+                                isMaterial = settings.hubStyleMode == com.island.dynamic.domain.model.CrestVisualStyle.MATERIAL,
+                                pureBlack = settings.hubPureBlack,
+                                onClick = {
+                                    viewModel.updateSettings { it.copy(hubColorPreset = preset) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - rowPresets.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                item(key = "app_theme_bottom_pad") { Spacer(Modifier.height(14.dp)) }
             }
 
             // Dimensions & Cutout Positioning
@@ -901,6 +1009,10 @@ private fun CustomizeCategoryCard(
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -972,7 +1084,11 @@ private fun SectionCard(
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        )
     ) {
         Column(
             modifier = Modifier

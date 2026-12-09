@@ -4,6 +4,7 @@ import com.island.dynamic.core.util.Formatters
 import com.island.dynamic.data.local.prefs.SettingsDataStore
 import com.island.dynamic.domain.model.BatteryIconStyle
 import com.island.dynamic.domain.model.CrestColorPreset
+import com.island.dynamic.domain.model.CrestSurfaceStyle
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.CutoutGeometry
 import com.island.dynamic.domain.model.HubDockStyle
@@ -812,5 +813,45 @@ class IslandCoreUnitTests {
             assertTrue(pack.displayName.isNotBlank())
             assertTrue(pack.tagline.isNotBlank())
         }
+    }
+
+    @Test
+    fun `designer ui kit themes include all 8 new kits plus crest slate and resolve distinct palettes`() {
+        assertEquals(9, CrestColorPreset.designerKits.size)
+        assertEquals(23, CrestColorPreset.entries.size)
+
+        val expectedKits = listOf(
+            CrestColorPreset.CREST_SLATE,
+            CrestColorPreset.BLUSH_CLAY,
+            CrestColorPreset.NORDIC_SLATE,
+            CrestColorPreset.LIQUID_GLASS,
+            CrestColorPreset.SAGE_DUNE,
+            CrestColorPreset.CORAL_OS,
+            CrestColorPreset.SOLAR_NEO,
+            CrestColorPreset.OLIVE_KIT,
+            CrestColorPreset.CALM_FOREST
+        )
+        assertEquals(expectedKits, CrestColorPreset.designerKits)
+
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        CrestColorPreset.entries.forEach { preset ->
+            val settings = IslandSettings(hubColorPreset = preset)
+            val encoded = json.encodeToString(IslandSettings.serializer(), settings)
+            val decoded = json.decodeFromString(IslandSettings.serializer(), encoded)
+            assertEquals(preset, decoded.hubColorPreset)
+
+            val resolved = resolveCrestPalette(settings)
+            assertEquals(preset.isLight, resolved.isLight)
+            assertEquals(androidx.compose.ui.graphics.Color(preset.accentHex), resolved.activePillBg)
+            assertTrue(resolved.activePillBg != resolved.activePillFg)
+            assertTrue(resolved.bg != resolved.textPrimary)
+        }
+
+        // Verify signature surface styles for key designer kits
+        assertEquals(CrestSurfaceStyle.NEUMORPHIC_SOFT, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.BLUSH_CLAY)).surfaceStyle)
+        assertEquals(CrestSurfaceStyle.WIREFRAME_MATTE, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.NORDIC_SLATE)).surfaceStyle)
+        assertEquals(CrestSurfaceStyle.LIQUID_GLASS, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.LIQUID_GLASS)).surfaceStyle)
+        assertEquals(CrestSurfaceStyle.CYBER_GLOW, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.CORAL_OS)).surfaceStyle)
+        assertEquals(CrestSurfaceStyle.BOTANICAL_SOFT, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.CALM_FOREST)).surfaceStyle)
     }
 }

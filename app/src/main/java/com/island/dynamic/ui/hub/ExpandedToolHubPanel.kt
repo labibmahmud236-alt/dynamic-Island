@@ -125,7 +125,7 @@ fun ExpandedToolHubPanel(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(palette.bg)
+                .background(palette.ambientBackgroundBrush())
                 .padding(horizontal = 10.dp, vertical = 7.dp)
         ) {
             // Compact Top Strip: Live Profile badge + quick Search trigger (without stealing content height)
