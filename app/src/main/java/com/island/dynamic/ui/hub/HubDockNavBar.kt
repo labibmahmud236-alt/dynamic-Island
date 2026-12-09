@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.island.dynamic.domain.model.HubDockStyle
+import com.island.dynamic.domain.model.HubIconStyle
 import com.island.dynamic.domain.model.HubToolId
 
 private val NEON_SPOTLIGHT_COLORS = listOf(
@@ -100,8 +101,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         activeLabel = palette.textPrimary,
         inactiveLabel = palette.textSecondary,
         accent = palette.tabActiveIndicator,
-        cornerRadiusDp = 14f,
-        barHeightDp = 44f
+        cornerRadiusDp = 12f,
+        barHeightDp = 36f
     )
     HubDockStyle.SLIDE_UNDERLINE -> DockColorSpec(
         barBg = Color(0xFFFFFFFF),
@@ -111,8 +112,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         activeLabel = Color(0xFF4F46E5),
         inactiveLabel = Color(0xFF64748B),
         accent = Color(0xFF4F46E5),
-        cornerRadiusDp = 22f,
-        barHeightDp = 50f
+        cornerRadiusDp = 19f,
+        barHeightDp = 40f
     )
     HubDockStyle.TOP_NOTCH_DOT -> DockColorSpec(
         barBg = Color(0xFFFFFFFF),
@@ -123,9 +124,9 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFF64748B),
         accent = Color(0xFF4F46E5),
         showLabels = true,
-        cornerRadiusDp = 22f,
-        topHeadroomDp = 6f,
-        barHeightDp = 52f,
+        cornerRadiusDp = 18f,
+        topHeadroomDp = 5f,
+        barHeightDp = 43f,
         isConcaveNotch = true
     )
     HubDockStyle.SOFT_SQUARE_CARD -> DockColorSpec(
@@ -138,8 +139,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         accent = Color(0xFFE0E7FF),
         secondaryAccent = Color(0xFF4F46E5),
         showLabels = true,
-        cornerRadiusDp = 22f,
-        barHeightDp = 52f
+        cornerRadiusDp = 18f,
+        barHeightDp = 43f
     )
     HubDockStyle.CREST_CLEAN_LIGHT -> DockColorSpec(
         barBg = Color(0xFFFDFDFD),
@@ -150,8 +151,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFF4B5563),
         accent = Color(0xFFE60023),
         showLabels = true,
-        cornerRadiusDp = 24f,
-        barHeightDp = 52f
+        cornerRadiusDp = 20f,
+        barHeightDp = 43f
     )
     HubDockStyle.CRIMSON_RAISED_CARD -> DockColorSpec(
         barBg = Color(0xFFE11D2E),
@@ -163,8 +164,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         accent = Color(0xFFFB475B),
         secondaryAccent = Color(0xFFFFFFFF),
         showLabels = true,
-        cornerRadiusDp = 24f,
-        barHeightDp = 54f
+        cornerRadiusDp = 20f,
+        barHeightDp = 44f
     )
     HubDockStyle.DARK_CRIMSON_WAVE -> DockColorSpec(
         barBg = Color(0xFF17181C),
@@ -175,8 +176,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFF94A3B8),
         accent = Color(0xFFEF4444),
         showLabels = true,
-        cornerRadiusDp = 24f,
-        barHeightDp = 54f
+        cornerRadiusDp = 20f,
+        barHeightDp = 44f
     )
     HubDockStyle.HOMEBAR_CIRCLE -> DockColorSpec(
         barBg = Color(0xFF141518),
@@ -186,8 +187,8 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         activeLabel = Color(0xFF111315),
         inactiveLabel = Color(0xFF94A3B8),
         accent = Color(0xFFFFFFFF),
-        cornerRadiusDp = 26f,
-        barHeightDp = 52f
+        cornerRadiusDp = 20f,
+        barHeightDp = 40f
     )
     HubDockStyle.LIQUID_HILL_BUMP -> DockColorSpec(
         barBg = Color(0xFF1A1B26),
@@ -197,10 +198,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         activeLabel = Color(0xFFFFFFFF),
         inactiveLabel = Color(0xFF94A3B8),
         accent = Color(0xFFEC4899),
-        cornerRadiusDp = 16f,
-        topHeadroomDp = 16f,
-        barHeightDp = 48f,
-        iconLiftDp = 10f,
+        cornerRadiusDp = 14f,
+        topHeadroomDp = 12f,
+        barHeightDp = 39f,
+        iconLiftDp = 7.5f,
         isHillBump = true
     )
     HubDockStyle.CONCAVE_NEON_ORB -> DockColorSpec(
@@ -211,10 +212,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         activeLabel = Color(0xFF52F449),
         inactiveLabel = Color(0xFF9CA3AF),
         accent = Color(0xFF52F449),
-        cornerRadiusDp = 18f,
-        topHeadroomDp = 19f,
-        barHeightDp = 48f,
-        iconLiftDp = 22f,
+        cornerRadiusDp = 15f,
+        topHeadroomDp = 13f,
+        barHeightDp = 39f,
+        iconLiftDp = 17.5f,
         isConcaveNotch = true
     )
     HubDockStyle.FLOATING_RING_NOTCH -> DockColorSpec(
@@ -227,10 +228,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         accent = Color(0xFF4F46E5),
         secondaryAccent = Color(0xFFFFFFFF),
         showLabels = true,
-        cornerRadiusDp = 18f,
-        topHeadroomDp = 19f,
-        barHeightDp = 52f,
-        iconLiftDp = 24.5f,
+        cornerRadiusDp = 15f,
+        topHeadroomDp = 13f,
+        barHeightDp = 43f,
+        iconLiftDp = 19.5f,
         isConcaveNotch = true,
         isMagicRing = true
     )
@@ -243,10 +244,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFF64748B),
         accent = Color(0xFF1DA1F2),
         secondaryAccent = Color(0xFFFFFFFF),
-        cornerRadiusDp = 14f,
-        topHeadroomDp = 19f,
-        barHeightDp = 48f,
-        iconLiftDp = 22.5f,
+        cornerRadiusDp = 13f,
+        topHeadroomDp = 13f,
+        barHeightDp = 39f,
+        iconLiftDp = 17.5f,
         isConcaveNotch = true,
         isMagicRing = true
     )
@@ -259,10 +260,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFF4A154B),
         accent = Color(0xFFE134C2),
         secondaryAccent = Color(0xFFFFFFFF),
-        cornerRadiusDp = 14f,
-        topHeadroomDp = 19f,
-        barHeightDp = 48f,
-        iconLiftDp = 22.5f,
+        cornerRadiusDp = 13f,
+        topHeadroomDp = 13f,
+        barHeightDp = 39f,
+        iconLiftDp = 17.5f,
         isConcaveNotch = true,
         isMagicRing = true
     )
@@ -275,10 +276,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFFE9D5FF),
         accent = Color(0xFF6D28D9),
         secondaryAccent = Color(0xFFFFFFFF),
-        cornerRadiusDp = 14f,
-        topHeadroomDp = 19f,
-        barHeightDp = 48f,
-        iconLiftDp = 22.5f,
+        cornerRadiusDp = 13f,
+        topHeadroomDp = 13f,
+        barHeightDp = 39f,
+        iconLiftDp = 17.5f,
         isConcaveNotch = true,
         isMagicRing = true
     )
@@ -291,10 +292,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFF28340A),
         accent = Color(0xFF2A360B),
         secondaryAccent = Color(0xFFFFFFFF),
-        cornerRadiusDp = 14f,
-        topHeadroomDp = 19f,
-        barHeightDp = 48f,
-        iconLiftDp = 22.5f,
+        cornerRadiusDp = 13f,
+        topHeadroomDp = 13f,
+        barHeightDp = 39f,
+        iconLiftDp = 17.5f,
         isConcaveNotch = true,
         isMagicRing = true
     )
@@ -307,10 +308,10 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
         inactiveLabel = Color(0xFFFFD6E2),
         accent = Color(0xFFF43F5E),
         secondaryAccent = Color(0xFFFFFFFF),
-        cornerRadiusDp = 14f,
-        topHeadroomDp = 19f,
-        barHeightDp = 48f,
-        iconLiftDp = 22.5f,
+        cornerRadiusDp = 13f,
+        topHeadroomDp = 13f,
+        barHeightDp = 39f,
+        iconLiftDp = 17.5f,
         isConcaveNotch = true,
         isMagicRing = true
     )
@@ -324,15 +325,15 @@ private fun resolveDockSpec(style: HubDockStyle, palette: CrestPalette, activeIn
             activeLabel = neon,
             inactiveLabel = Color(0xFF7B8290),
             accent = neon,
-            cornerRadiusDp = 16f,
-            barHeightDp = 52f
+            cornerRadiusDp = 14f,
+            barHeightDp = 41f
         )
     }
 }
 
 /**
- * Adaptive, spring-animated Tool-Hub bottom navigation dock supporting all 17 designer styles.
- * Used seamlessly in both the Floating Dynamic Island Hub and the in-app Hub tab.
+ * Adaptive, spring-animated Tool-Hub bottom navigation dock supporting all 17 designer bar styles
+ * and all 16 designer icon packs seamlessly.
  */
 @Composable
 fun HubDockNavBar(
@@ -340,6 +341,7 @@ fun HubDockNavBar(
     activeTool: HubToolId,
     style: HubDockStyle,
     palette: CrestPalette,
+    iconStyle: HubIconStyle = HubIconStyle.CLASSIC_DEFAULT,
     reducedMotion: Boolean = false,
     onSelectTool: (HubToolId) -> Unit,
     onOpenSettings: () -> Unit,
@@ -350,6 +352,8 @@ fun HubDockNavBar(
             tools = tools,
             activeTool = activeTool,
             palette = palette,
+            iconStyle = iconStyle,
+            reducedMotion = reducedMotion,
             onSelectTool = onSelectTool,
             onOpenSettings = onOpenSettings,
             modifier = modifier
@@ -360,12 +364,13 @@ fun HubDockNavBar(
     val safeTools = if (tools.isEmpty()) listOf(HubToolId.OVERVIEW) else tools
     val activeIdx = safeTools.indexOf(activeTool).coerceAtLeast(0)
     val spec = resolveDockSpec(style, palette, activeIdx)
+    val barIsLight = spec.barBg.luminance() > 0.52f
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
 
-    val slotWidthDp: Dp = if (spec.showLabels) 60.dp else 52.dp
-    val edgePadDp: Dp = if (spec.isConcaveNotch || spec.isHillBump || style == HubDockStyle.DARK_CRIMSON_WAVE) 14.dp else 8.dp
-    val settingsCapWidthDp = 42.dp
+    val slotWidthDp: Dp = if (spec.showLabels) 52.dp else 45.dp
+    val edgePadDp: Dp = if (spec.isConcaveNotch || spec.isHillBump || style == HubDockStyle.DARK_CRIMSON_WAVE) 10.dp else 6.dp
+    val settingsCapWidthDp = 36.dp
     val totalHeightDp = (spec.barHeightDp + spec.topHeadroomDp).dp
 
     val animatedNeonColor by animateColorAsState(
@@ -440,7 +445,9 @@ fun HubDockNavBar(
                             tool = tool,
                             isSelected = idx == activeIdx,
                             style = style,
+                            iconStyle = iconStyle,
                             spec = spec.copy(accent = animatedNeonColor),
+                            barIsLight = barIsLight,
                             slotWidth = effectiveSlotWidthDp,
                             reducedMotion = reducedMotion,
                             onClick = { onSelectTool(tool) }
@@ -505,14 +512,17 @@ fun HubDockNavBar(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .width(1.dp)
-                    .height(18.dp)
+                    .height(15.dp)
                     .background(spec.barBorder.copy(alpha = 0.85f))
             )
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = "Settings",
-                tint = spec.inactiveIcon,
-                modifier = Modifier.size(16.dp)
+            HubStyledIcon(
+                tool = null,
+                iconStyle = iconStyle,
+                fallbackTint = spec.inactiveIcon,
+                isSelected = false,
+                barIsLight = barIsLight,
+                size = if (iconStyle == HubIconStyle.CLASSIC_DEFAULT) 15.dp else 19.dp,
+                reducedMotion = reducedMotion
             )
         }
     }
@@ -523,7 +533,9 @@ private fun DockToolSlot(
     tool: HubToolId,
     isSelected: Boolean,
     style: HubDockStyle,
+    iconStyle: HubIconStyle,
     spec: DockColorSpec,
+    barIsLight: Boolean,
     slotWidth: Dp,
     reducedMotion: Boolean,
     onClick: () -> Unit
@@ -544,6 +556,18 @@ private fun DockToolSlot(
         label = "dock_lb_${tool.name}"
     )
 
+    val isDesignerPack = iconStyle != HubIconStyle.CLASSIC_DEFAULT
+    val activeIconSize = when {
+        isDesignerPack && spec.showLabels -> 19.dp
+        isDesignerPack -> 21.dp
+        else -> 16.5.dp
+    }
+    val inactiveIconSize = when {
+        isDesignerPack && spec.showLabels -> 17.dp
+        isDesignerPack -> 19.dp
+        else -> 15.dp
+    }
+
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -555,7 +579,7 @@ private fun DockToolSlot(
         if (style == HubDockStyle.FLOATING_RING_NOTCH) {
             // Special layout: floating ringed icon springs up into orb while label stays neatly anchored inside the bar
             val ringLiftDp by animateDpAsState(
-                targetValue = if (isSelected) (-spec.iconLiftDp).dp else (-6).dp,
+                targetValue = if (isSelected) (-spec.iconLiftDp).dp else (-5).dp,
                 animationSpec = if (reducedMotion) tween(80) else spring(dampingRatio = 0.62f, stiffness = 420f),
                 label = "dock_ring_lift_${tool.name}"
             )
@@ -565,24 +589,26 @@ private fun DockToolSlot(
                     .height(spec.barHeightDp.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = toolIconFor(tool),
-                    contentDescription = tool.displayTitle,
-                    tint = iconColor,
-                    modifier = Modifier
-                        .offset(y = ringLiftDp)
-                        .size(if (isSelected) 18.dp else 16.dp)
+                HubStyledIcon(
+                    tool = tool,
+                    iconStyle = iconStyle,
+                    fallbackTint = iconColor,
+                    isSelected = isSelected,
+                    barIsLight = if (isSelected) true else barIsLight,
+                    size = if (isSelected) activeIconSize else inactiveIconSize,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier.offset(y = ringLiftDp)
                 )
                 Text(
                     text = tool.shortTabLabel,
                     color = labelColor,
-                    fontSize = 8.5.sp,
+                    fontSize = 7.5.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 5.dp)
+                        .padding(bottom = 3.dp)
                 )
             }
         } else {
@@ -590,32 +616,35 @@ private fun DockToolSlot(
                 modifier = Modifier
                     .height(spec.barHeightDp.dp)
                     .offset(y = liftDp)
-                    .padding(top = if (style == HubDockStyle.TOP_NOTCH_DOT && isSelected) 5.dp else 0.dp),
+                    .padding(top = if (style == HubDockStyle.TOP_NOTCH_DOT && isSelected) 4.dp else 0.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = toolIconFor(tool),
-                    contentDescription = tool.displayTitle,
-                    tint = iconColor,
-                    modifier = Modifier.size(if (isSelected) 18.dp else 16.5.dp)
+                HubStyledIcon(
+                    tool = tool,
+                    iconStyle = iconStyle,
+                    fallbackTint = iconColor,
+                    isSelected = isSelected,
+                    barIsLight = if (isSelected && (spec.isMagicRing || style == HubDockStyle.HOMEBAR_CIRCLE)) true else barIsLight,
+                    size = if (isSelected) activeIconSize else inactiveIconSize,
+                    reducedMotion = reducedMotion
                 )
                 if (spec.showLabels && (!spec.showActiveLabelOnly || isSelected)) {
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(1.dp))
                     Text(
                         text = tool.shortTabLabel,
                         color = labelColor,
-                        fontSize = 8.5.sp,
+                        fontSize = 7.5.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (style == HubDockStyle.CRIMSON_RAISED_CARD && isSelected) {
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(1.dp))
                     Box(
                         modifier = Modifier
-                            .size(3.5.dp)
+                            .size(3.dp)
                             .clip(CircleShape)
                             .background(Color.White)
                     )
@@ -645,21 +674,21 @@ private fun DrawScope.drawDesignerDockCanvas(
             topY = topY,
             cornerR = r,
             cx = centerX,
-            hillHalfWidth = 34.dp.toPx(),
-            hillRise = 13.dp.toPx(),
+            hillHalfWidth = 27.dp.toPx(),
+            hillRise = 9.5.dp.toPx(),
             roundRight = roundRightEdge
         )
         spec.isConcaveNotch -> {
             val depth = when (style) {
-                HubDockStyle.TOP_NOTCH_DOT -> 10.dp.toPx()
-                HubDockStyle.CONCAVE_NEON_ORB -> 21.dp.toPx()
-                HubDockStyle.FLOATING_RING_NOTCH -> 19.dp.toPx()
-                else -> 18.dp.toPx()
+                HubDockStyle.TOP_NOTCH_DOT -> 7.5.dp.toPx()
+                HubDockStyle.CONCAVE_NEON_ORB -> 16.dp.toPx()
+                HubDockStyle.FLOATING_RING_NOTCH -> 15.dp.toPx()
+                else -> 14.5.dp.toPx()
             }
             val hw = when (style) {
-                HubDockStyle.TOP_NOTCH_DOT -> 17.dp.toPx()
-                HubDockStyle.CONCAVE_NEON_ORB -> 29.dp.toPx()
-                else -> 28.dp.toPx()
+                HubDockStyle.TOP_NOTCH_DOT -> 13.5.dp.toPx()
+                HubDockStyle.CONCAVE_NEON_ORB -> 23.dp.toPx()
+                else -> 22.dp.toPx()
             }
             buildConcaveNotchBarPath(
                 w = w,
@@ -681,74 +710,74 @@ private fun DrawScope.drawDesignerDockCanvas(
     // Style-specific animated indicators, orbs, waves & spotlight beams
     when (style) {
         HubDockStyle.SLIDE_UNDERLINE -> {
-            val lineW = 24.dp.toPx()
-            val lineH = 3.dp.toPx()
+            val lineW = 20.dp.toPx()
+            val lineH = 2.6.dp.toPx()
             drawRoundRect(
                 color = spec.accent,
-                topLeft = Offset(centerX - lineW / 2f, h - lineH - 4.dp.toPx()),
+                topLeft = Offset(centerX - lineW / 2f, h - lineH - 3.dp.toPx()),
                 size = Size(lineW, lineH),
                 cornerRadius = CornerRadius(lineH / 2f, lineH / 2f)
             )
         }
 
         HubDockStyle.TOP_NOTCH_DOT -> {
-            val dotR = 3.3.dp.toPx()
+            val dotR = 2.6.dp.toPx()
             drawCircle(
                 color = spec.accent.copy(alpha = 0.28f),
-                radius = dotR * 1.8f,
-                center = Offset(centerX, topY + 2.5.dp.toPx())
+                radius = dotR * 1.75f,
+                center = Offset(centerX, topY + 2.dp.toPx())
             )
             drawCircle(
                 color = spec.accent,
                 radius = dotR,
-                center = Offset(centerX, topY + 2.5.dp.toPx())
+                center = Offset(centerX, topY + 2.dp.toPx())
             )
         }
 
         HubDockStyle.SOFT_SQUARE_CARD -> {
-            val tileW = (slotWidthPx * 0.78f).coerceIn(38.dp.toPx(), 48.dp.toPx())
-            val tileH = barH - 8.dp.toPx()
+            val tileW = (slotWidthPx * 0.78f).coerceIn(34.dp.toPx(), 42.dp.toPx())
+            val tileH = barH - 6.dp.toPx()
             drawRoundRect(
                 color = spec.accent,
-                topLeft = Offset(centerX - tileW / 2f, topY + 4.dp.toPx()),
+                topLeft = Offset(centerX - tileW / 2f, topY + 3.dp.toPx()),
                 size = Size(tileW, tileH),
-                cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
             )
         }
 
         HubDockStyle.CREST_CLEAN_LIGHT -> {
-            val pillW = (slotWidthPx * 0.82f).coerceIn(42.dp.toPx(), 52.dp.toPx())
-            val pillH = barH - 8.dp.toPx()
+            val pillW = (slotWidthPx * 0.82f).coerceIn(36.dp.toPx(), 45.dp.toPx())
+            val pillH = barH - 6.dp.toPx()
             drawRoundRect(
                 color = spec.accent,
-                topLeft = Offset(centerX - pillW / 2f, topY + 4.dp.toPx()),
+                topLeft = Offset(centerX - pillW / 2f, topY + 3.dp.toPx()),
                 size = Size(pillW, pillH),
                 cornerRadius = CornerRadius(pillH / 2f, pillH / 2f)
             )
         }
 
         HubDockStyle.CRIMSON_RAISED_CARD -> {
-            val cardW = (slotWidthPx * 0.80f).coerceIn(42.dp.toPx(), 52.dp.toPx())
-            val cardH = barH - 6.dp.toPx()
+            val cardW = (slotWidthPx * 0.80f).coerceIn(36.dp.toPx(), 45.dp.toPx())
+            val cardH = barH - 5.dp.toPx()
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.16f),
-                topLeft = Offset(centerX - cardW / 2f, topY + 3.dp.toPx()),
+                topLeft = Offset(centerX - cardW / 2f, topY + 2.5.dp.toPx()),
                 size = Size(cardW, cardH),
-                cornerRadius = CornerRadius(15.dp.toPx(), 15.dp.toPx())
+                cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
             )
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.25f),
-                topLeft = Offset(centerX - cardW / 2f, topY + 3.dp.toPx()),
+                topLeft = Offset(centerX - cardW / 2f, topY + 2.5.dp.toPx()),
                 size = Size(cardW, cardH),
-                cornerRadius = CornerRadius(15.dp.toPx(), 15.dp.toPx()),
+                cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                 style = Stroke(width = 1.dp.toPx())
             )
         }
 
         HubDockStyle.DARK_CRIMSON_WAVE -> {
-            val baseY = h - 3.dp.toPx()
-            val crestY = topY + 3.5.dp.toPx()
-            val hw = (slotWidthPx * 0.56f).coerceIn(24.dp.toPx(), 34.dp.toPx())
+            val baseY = h - 2.5.dp.toPx()
+            val crestY = topY + 2.5.dp.toPx()
+            val hw = (slotWidthPx * 0.56f).coerceIn(21.dp.toPx(), 29.dp.toPx())
             val leftEdge = r * 0.65f
             val rightEdge = if (roundRightEdge) w - r * 0.65f else w
             val waveStart = (centerX - hw).coerceAtLeast(leftEdge)
@@ -772,21 +801,21 @@ private fun DrawScope.drawDesignerDockCanvas(
             drawPath(
                 path = wavePath,
                 color = spec.accent.copy(alpha = 0.28f),
-                style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = wavePath,
                 color = spec.accent,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
         HubDockStyle.HOMEBAR_CIRCLE -> {
-            val radius = (barH * 0.39f).coerceIn(17.dp.toPx(), 21.dp.toPx())
+            val radius = (barH * 0.39f).coerceIn(14.dp.toPx(), 16.5.dp.toPx())
             val cy = topY + barH / 2f
             drawCircle(
                 color = spec.accent.copy(alpha = 0.16f),
-                radius = radius + 2.5.dp.toPx(),
+                radius = radius + 2.dp.toPx(),
                 center = Offset(centerX, cy)
             )
             drawCircle(
@@ -797,15 +826,15 @@ private fun DrawScope.drawDesignerDockCanvas(
         }
 
         HubDockStyle.LIQUID_HILL_BUMP -> {
-            val orbR = 17.5.dp.toPx()
-            val orbCy = topY + barH / 2f - 10.dp.toPx()
+            val orbR = 13.5.dp.toPx()
+            val orbCy = topY + barH / 2f - 7.5.dp.toPx()
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(spec.accent.copy(alpha = 0.42f), Color.Transparent),
+                    colors = listOf(spec.accent.copy(alpha = 0.40f), Color.Transparent),
                     center = Offset(centerX, orbCy),
-                    radius = orbR * 1.5f
+                    radius = orbR * 1.48f
                 ),
-                radius = orbR * 1.5f,
+                radius = orbR * 1.48f,
                 center = Offset(centerX, orbCy)
             )
             drawCircle(
@@ -816,15 +845,15 @@ private fun DrawScope.drawDesignerDockCanvas(
         }
 
         HubDockStyle.CONCAVE_NEON_ORB -> {
-            val orbR = 17.5.dp.toPx()
+            val orbR = 13.5.dp.toPx()
             val orbCy = topY + 2.dp.toPx()
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(spec.accent.copy(alpha = 0.45f), Color.Transparent),
+                    colors = listOf(spec.accent.copy(alpha = 0.42f), Color.Transparent),
                     center = Offset(centerX, orbCy),
-                    radius = orbR * 1.55f
+                    radius = orbR * 1.48f
                 ),
-                radius = orbR * 1.55f,
+                radius = orbR * 1.48f,
                 center = Offset(centerX, orbCy)
             )
             drawCircle(
@@ -840,16 +869,16 @@ private fun DrawScope.drawDesignerDockCanvas(
         HubDockStyle.MAGIC_RING_PURPLE,
         HubDockStyle.MAGIC_RING_LIME,
         HubDockStyle.MAGIC_RING_RUBY -> {
-            val orbR = 17.dp.toPx()
-            val orbCy = topY + 1.5.dp.toPx()
+            val orbR = 13.5.dp.toPx()
+            val orbCy = topY + 2.dp.toPx()
             // Soft outer glow halo
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(spec.accent.copy(alpha = 0.36f), Color.Transparent),
+                    colors = listOf(spec.accent.copy(alpha = 0.34f), Color.Transparent),
                     center = Offset(centerX, orbCy),
-                    radius = orbR * 1.55f
+                    radius = orbR * 1.48f
                 ),
-                radius = orbR * 1.55f,
+                radius = orbR * 1.48f,
                 center = Offset(centerX, orbCy)
             )
             // White center circle + thick colored ring border (Magic Navigation Menu 3 look)
@@ -860,17 +889,17 @@ private fun DrawScope.drawDesignerDockCanvas(
             )
             drawCircle(
                 color = spec.accent,
-                radius = orbR - 1.5.dp.toPx(),
+                radius = orbR - 1.2.dp.toPx(),
                 center = Offset(centerX, orbCy),
-                style = Stroke(width = 3.2.dp.toPx())
+                style = Stroke(width = 2.6.dp.toPx())
             )
         }
 
         HubDockStyle.NEON_SPOTLIGHT_BEAM -> {
-            val ledW = 24.dp.toPx()
-            val ledH = 3.2.dp.toPx()
+            val ledW = 20.dp.toPx()
+            val ledH = 2.6.dp.toPx()
             val beamTopW = ledW * 0.92f
-            val beamBotW = (slotWidthPx * 0.92f).coerceIn(44.dp.toPx(), 54.dp.toPx())
+            val beamBotW = (slotWidthPx * 0.90f).coerceIn(36.dp.toPx(), 45.dp.toPx())
             val beamPath = Path().apply {
                 moveTo(centerX - beamTopW / 2f, topY + ledH)
                 lineTo(centerX + beamTopW / 2f, topY + ledH)
@@ -894,19 +923,19 @@ private fun DrawScope.drawDesignerDockCanvas(
             // Soft radial glow right behind the active icon
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(spec.accent.copy(alpha = 0.30f), Color.Transparent),
+                    colors = listOf(spec.accent.copy(alpha = 0.28f), Color.Transparent),
                     center = Offset(centerX, topY + barH * 0.52f),
-                    radius = 20.dp.toPx()
+                    radius = 16.dp.toPx()
                 ),
-                radius = 20.dp.toPx(),
+                radius = 16.dp.toPx(),
                 center = Offset(centerX, topY + barH * 0.52f)
             )
             // Glowing top LED light strip
             drawRoundRect(
                 color = spec.accent.copy(alpha = 0.45f),
-                topLeft = Offset(centerX - ledW / 2f - 2.dp.toPx(), topY),
-                size = Size(ledW + 4.dp.toPx(), ledH + 2.dp.toPx()),
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                topLeft = Offset(centerX - ledW / 2f - 1.5.dp.toPx(), topY),
+                size = Size(ledW + 3.dp.toPx(), ledH + 1.5.dp.toPx()),
+                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             )
             drawRoundRect(
                 color = spec.accent,
@@ -1031,14 +1060,17 @@ private fun CrestClassicDockBar(
     tools: List<HubToolId>,
     activeTool: HubToolId,
     palette: CrestPalette,
+    iconStyle: HubIconStyle = HubIconStyle.CLASSIC_DEFAULT,
+    reducedMotion: Boolean = false,
     onSelectTool: (HubToolId) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabBarScroll = rememberScrollState()
+    val barIsLight = palette.card.luminance() > 0.52f
     LaunchedEffect(activeTool, tools) {
         val idx = tools.indexOf(activeTool).coerceAtLeast(0)
-        val approxOffset = ((idx - 2).coerceAtLeast(0) * 44).coerceAtMost(tabBarScroll.maxValue)
+        val approxOffset = ((idx - 2).coerceAtLeast(0) * 40).coerceAtMost(tabBarScroll.maxValue)
         if (tabBarScroll.maxValue > 0) {
             runCatching { tabBarScroll.animateScrollTo(approxOffset) }
         }
@@ -1047,10 +1079,10 @@ private fun CrestClassicDockBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(palette.card)
-            .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -1058,43 +1090,46 @@ private fun CrestClassicDockBar(
                 .weight(1f)
                 .horizontalScroll(tabBarScroll),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             tools.forEach { tool ->
                 val isSelected = tool == activeTool
                 Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(if (isSelected) palette.tabActiveBg else Color.Transparent)
                         .clickable { onSelectTool(tool) }
-                        .padding(horizontal = if (isSelected) 10.dp else 7.dp, vertical = 5.dp),
+                        .padding(horizontal = if (isSelected) 8.dp else 6.dp, vertical = 3.5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = toolIconFor(tool),
-                            contentDescription = tool.displayTitle,
-                            tint = if (isSelected) palette.textPrimary else palette.textSecondary,
-                            modifier = Modifier.size(16.dp)
+                        HubStyledIcon(
+                            tool = tool,
+                            iconStyle = iconStyle,
+                            fallbackTint = if (isSelected) palette.textPrimary else palette.textSecondary,
+                            isSelected = isSelected,
+                            barIsLight = barIsLight,
+                            size = if (iconStyle == HubIconStyle.CLASSIC_DEFAULT) 15.dp else 19.dp,
+                            reducedMotion = reducedMotion
                         )
                         if (isSelected) {
                             Text(
                                 text = tool.shortTabLabel,
                                 color = palette.textPrimary,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
                         }
                     }
                     if (isSelected) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(1.5.dp))
                         Box(
                             modifier = Modifier
-                                .width(18.dp)
+                                .width(16.dp)
                                 .height(2.dp)
                                 .clip(CrestTokens.PillShape)
                                 .background(palette.tabActiveIndicator)
@@ -1104,25 +1139,28 @@ private fun CrestClassicDockBar(
             }
         }
 
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(3.dp))
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(18.dp)
+                .height(15.dp)
                 .background(palette.border)
         )
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(9.dp))
                 .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 7.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                Icons.Rounded.Settings,
-                contentDescription = "Settings",
-                tint = palette.textSecondary,
-                modifier = Modifier.size(16.dp)
+            HubStyledIcon(
+                tool = null,
+                iconStyle = iconStyle,
+                fallbackTint = palette.textSecondary,
+                isSelected = false,
+                barIsLight = barIsLight,
+                size = if (iconStyle == HubIconStyle.CLASSIC_DEFAULT) 15.dp else 19.dp,
+                reducedMotion = reducedMotion
             )
         }
     }
@@ -1137,12 +1175,13 @@ private val SAMPLE_PREVIEW_TOOLS = listOf(
 )
 
 /**
- * Interactive 5-tab preview dock used at the top of the Dock Style Picker so users can
- * tap each icon and immediately test the live spring, notch, orb, wave, or neon spotlight animation.
+ * Interactive 5-tab preview dock used at the top of the Dock Bar & Icon Style Pickers so users can
+ * tap each icon and test the live bar + icon style combination instantly.
  */
 @Composable
 fun HubDockStyleLivePlayground(
     style: HubDockStyle,
+    iconStyle: HubIconStyle = HubIconStyle.CLASSIC_DEFAULT,
     palette: CrestPalette = LocalCrestPalette.current,
     modifier: Modifier = Modifier
 ) {
@@ -1151,11 +1190,11 @@ fun HubDockStyleLivePlayground(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(palette.card)
-            .border(1.dp, palette.border.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, palette.border.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1164,15 +1203,17 @@ fun HubDockStyleLivePlayground(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Interactive Preview • ${style.displayName}",
+                    text = "${style.displayName} • ${iconStyle.displayName}",
                     color = palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Tap any icon below to feel the live animation",
+                    text = "Tap any icon below to test your live bar + icon pack",
                     color = palette.textSecondary,
-                    fontSize = 10.5.sp
+                    fontSize = 10.sp
                 )
             }
             Box(
@@ -1189,6 +1230,7 @@ fun HubDockStyleLivePlayground(
             tools = SAMPLE_PREVIEW_TOOLS,
             activeTool = previewActive,
             style = style,
+            iconStyle = iconStyle,
             palette = palette,
             onSelectTool = { previewActive = it }
         )
@@ -1202,6 +1244,7 @@ fun HubDockStyleLivePlayground(
 fun HubDockStylePreviewCard(
     style: HubDockStyle,
     selected: Boolean,
+    iconStyle: HubIconStyle = HubIconStyle.CLASSIC_DEFAULT,
     palette: CrestPalette = LocalCrestPalette.current,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1289,6 +1332,7 @@ fun HubDockStylePreviewCard(
             tools = SAMPLE_PREVIEW_TOOLS,
             activeTool = SAMPLE_PREVIEW_TOOLS[activeSampleIndex],
             style = style,
+            iconStyle = iconStyle,
             palette = palette,
             onSelectTool = { onClick() }
         )
@@ -1300,6 +1344,7 @@ private fun UnifiedPreviewDockBar(
     tools: List<HubToolId>,
     activeTool: HubToolId,
     style: HubDockStyle,
+    iconStyle: HubIconStyle,
     palette: CrestPalette,
     onSelectTool: (HubToolId) -> Unit
 ) {
@@ -1308,6 +1353,7 @@ private fun UnifiedPreviewDockBar(
             tools = tools,
             activeTool = activeTool,
             palette = palette,
+            iconStyle = iconStyle,
             onSelectTool = onSelectTool,
             onOpenSettings = { onSelectTool(activeTool) }
         )
@@ -1316,8 +1362,9 @@ private fun UnifiedPreviewDockBar(
 
     val activeIdx = tools.indexOf(activeTool).coerceAtLeast(0)
     val spec = resolveDockSpec(style, palette, activeIdx)
+    val barIsLight = spec.barBg.luminance() > 0.52f
     val density = LocalDensity.current
-    val edgePadDp = 12.dp
+    val edgePadDp = 10.dp
     val totalHeightDp = (spec.barHeightDp + spec.topHeadroomDp).dp
 
     val animatedNeonColor by animateColorAsState(
@@ -1331,7 +1378,7 @@ private fun UnifiedPreviewDockBar(
             .fillMaxWidth()
             .height(totalHeightDp)
     ) {
-        val slotWidthDp = ((maxWidth - edgePadDp * 2) / tools.size).coerceAtLeast(36.dp)
+        val slotWidthDp = ((maxWidth - edgePadDp * 2) / tools.size).coerceAtLeast(34.dp)
         val edgePadPx = with(density) { edgePadDp.toPx() }
         val slotWidthPx = with(density) { slotWidthDp.toPx() }
         val targetCenterX = edgePadPx + (activeIdx + 0.5f) * slotWidthPx
@@ -1362,7 +1409,9 @@ private fun UnifiedPreviewDockBar(
                     tool = tool,
                     isSelected = idx == activeIdx,
                     style = style,
+                    iconStyle = iconStyle,
                     spec = spec.copy(accent = animatedNeonColor),
+                    barIsLight = barIsLight,
                     slotWidth = slotWidthDp,
                     reducedMotion = false,
                     onClick = { onSelectTool(tool) }

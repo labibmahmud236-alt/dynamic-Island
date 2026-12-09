@@ -142,6 +142,8 @@
     <string name="cust_cat_themes_sub">9 island visual styles, custom colors, gradients &amp; neon glow</string>
     <string name="section_hub_dock_styles">Hub Dock Bar Styles</string>
     <string name="cust_cat_hub_dock_sub">17 animated tool-bar designs: neon spotlight, liquid bump, magic rings &amp; cutouts</string>
+    <string name="section_hub_icon_styles">Hub Icon Packs</string>
+    <string name="cust_cat_hub_icons_sub">16 designer icon styles: glassmorphism, 3D clay, rainbow neon, duotone &amp; relief</string>
     <string name="cust_cat_motion_sub">Animation speed, spring bounce, auto-collapse, gestures &amp; shortcuts</string>
     <string name="cust_cat_statusbar_sub">App bar vs phone bar, speed indicator, clock, 10 battery styles</string>
     <string name="cust_cat_backup_sub">Export, import JSON settings backup or reset all defaults</string>

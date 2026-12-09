@@ -7,6 +7,7 @@ import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.CutoutGeometry
 import com.island.dynamic.domain.model.HubDockStyle
+import com.island.dynamic.domain.model.HubIconStyle
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandSettings
@@ -790,6 +791,26 @@ class IslandCoreUnitTests {
             assertEquals(style, decoded.hubDockStyle)
             assertTrue(style.displayName.isNotBlank())
             assertTrue(style.tagline.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `hub icon packs include classic plus all 15 designer icon styles and persist via settings json`() {
+        assertEquals(16, HubIconStyle.entries.size)
+        assertEquals(HubIconStyle.CLASSIC_DEFAULT, IslandSettings().hubIconStyle)
+
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        HubIconStyle.entries.forEach { pack ->
+            val original = IslandSettings(
+                hubDockStyle = HubDockStyle.NEON_SPOTLIGHT_BEAM,
+                hubIconStyle = pack
+            )
+            val encoded = json.encodeToString(IslandSettings.serializer(), original)
+            val decoded = json.decodeFromString(IslandSettings.serializer(), encoded)
+            assertEquals(pack, decoded.hubIconStyle)
+            assertEquals(HubDockStyle.NEON_SPOTLIGHT_BEAM, decoded.hubDockStyle)
+            assertTrue(pack.displayName.isNotBlank())
+            assertTrue(pack.tagline.isNotBlank())
         }
     }
 }

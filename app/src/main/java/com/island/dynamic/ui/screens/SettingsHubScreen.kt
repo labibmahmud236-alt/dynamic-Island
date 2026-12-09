@@ -54,6 +54,7 @@ import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.CrestVisualStyle
 import com.island.dynamic.domain.model.DelaySpeed
 import com.island.dynamic.domain.model.HubDockStyle
+import com.island.dynamic.domain.model.HubIconStyle
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandOpenBehavior
 import com.island.dynamic.domain.model.IslandOpenDestination
@@ -286,22 +287,25 @@ private fun SettingsSectionDetail(
                 }
                 CrestCard {
                     Text(
-                        "Hub Dock Bar Style (${HubDockStyle.entries.size} Designs)",
+                        "Hub Dock Bar (${HubDockStyle.entries.size}) & Icon Packs (${HubIconStyle.entries.size})",
                         color = CrestTokens.TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "Tap any style to customize the Expanded Dynamic Island & Hub bottom tool switcher bar.",
+                        "Mix & match any dock bar animation with any icon style for the Expanded Dynamic Island & Hub.",
                         color = CrestTokens.TextSecondary,
                         fontSize = 11.sp
                     )
                     Spacer(Modifier.height(8.dp))
                     HubDockStyleLivePlayground(
                         style = settings.hubDockStyle,
+                        iconStyle = settings.hubIconStyle,
                         palette = dockPalette
                     )
                     Spacer(Modifier.height(8.dp))
+                    Text("Dock Bar Style", color = CrestTokens.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(4.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -311,6 +315,21 @@ private fun SettingsSectionDetail(
                                 label = dockStyle.displayName,
                                 selected = settings.hubDockStyle == dockStyle,
                                 onClick = { update { it.copy(hubDockStyle = dockStyle) } }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Icon Pack Style", color = CrestTokens.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        HubIconStyle.entries.forEach { iconPack ->
+                            CrestChip(
+                                label = iconPack.displayName,
+                                selected = settings.hubIconStyle == iconPack,
+                                onClick = { update { it.copy(hubIconStyle = iconPack) } }
                             )
                         }
                     }

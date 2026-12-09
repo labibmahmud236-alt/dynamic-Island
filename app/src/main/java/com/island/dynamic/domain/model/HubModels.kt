@@ -400,6 +400,29 @@ enum class HubDockStyle(
 }
 
 @Serializable
+enum class HubIconStyle(
+    val displayName: String,
+    val tagline: String
+) {
+    CLASSIC_DEFAULT("Classic Vector", "Clean adaptive icons matching your active dock bar"),
+    AMBER_GLASS("Amber Glass", "Warm golden core overlapped by frosted silver glass"),
+    WHITE_DISC_LINE("White Disc Line", "Crisp thin line icon inside 3D white circular disc"),
+    PASTEL_FIGMA_GLASS("Pastel Figma Glass", "Vibrant multi-color accent behind milky frosted glass"),
+    CHAMPAGNE_SMOKED_GLASS("Champagne Smoke", "Warm rose-champagne backplate under dark smoked glass"),
+    RAINBOW_NEON_SPARK("Rainbow Neon", "Cyan-violet-coral glowing gradient wireframe + sparkles"),
+    CLAY_3D_COLOR("3D Soft Clay", "Playful colorful 3D soft-clay badges with specular shine"),
+    DARK_NEON_SPOT("Dark Neon Spot", "Obsidian frosted squircle with glowing corner LED aura"),
+    ALABASTER_NEUMORPHIC("White 3D Relief", "Sculpted matte alabaster 3D embossed clay relief"),
+    DREAMY_BLOOM_GLASS("Dreamy Bloom", "Soft pastel luminous gradient with frosted pearl bloom"),
+    DARK_GRADIENT_RIM("Gradient Rim", "Dark glossy interior framed by glowing neon contour"),
+    EMERALD_CYBER_GLASS("Emerald Glass", "Neon emerald backplate under smoked glass + star glints"),
+    TANGERINE_SPLIT_LINE("Tangerine Duotone", "Bold geometric frame fused with warm orange gradient"),
+    DARK_SLATE_BADGE("Dark Slate Indigo", "Layered dark-slate badge with indigo tint & pink dot"),
+    COBALT_FROSTED_3D("Cobalt Frosted 3D", "Dreamy 3D periwinkle-violet-aqua frosted acrylic glass"),
+    MINT_SPLIT_LINE("Mint Duotone", "Bold geometric frame fused with vibrant mint-lime fill")
+}
+
+@Serializable
 enum class CrestColorPreset(
     val displayName: String,
     val bgHex: Long,

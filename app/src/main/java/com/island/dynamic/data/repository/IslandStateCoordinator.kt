@@ -229,12 +229,13 @@ class IslandStateCoordinator @Inject constructor(
         val settings = state.settings
         when (state.presentationMode) {
             IslandPresentationMode.IDLE -> {
-                if (settings.openGestureMode == IslandOpenBehavior.TAP) {
-                    // Always open Notification/Notices panel first when nothing is active
-                    val targetTool = if (HubToolId.NOTICES in settings.enabledToolsOrder) {
-                        HubToolId.NOTICES
-                    } else {
-                        settings.enabledToolsOrder.firstOrNull() ?: HubToolId.NOTICES
+                if (settings.openGestureMode == IslandOpenBehavior.TAP || state.notifications.isEmpty()) {
+                    // Open the Tool-Hub directly (Overview / last active tool) so tapping the Dynamic Island
+                    // immediately reveals all tools and options.
+                    val targetTool = when {
+                        state.activeHubTool in settings.enabledToolsOrder -> state.activeHubTool
+                        HubToolId.OVERVIEW in settings.enabledToolsOrder -> HubToolId.OVERVIEW
+                        else -> settings.enabledToolsOrder.firstOrNull() ?: HubToolId.OVERVIEW
                     }
                     _uiState.update {
                         it.copy(
@@ -249,8 +250,8 @@ class IslandStateCoordinator @Inject constructor(
             }
             IslandPresentationMode.COMPACT_ACTIVITY -> {
                 val primary = state.primaryActivity
-                // If Voice Recorder or File Batch is running, open its rich tool controller;
-                // for Music, Call, Timer, Charging, Nav, Ride open interactive EXPANDED_ACTIVITY directly.
+                // If user configured Opens: Tool Hub, or if Voice Recorder / File Batch is running,
+                // jump directly into the Expanded Tool-Hub; otherwise open interactive EXPANDED_ACTIVITY.
                 val hubOverrideTool = when (primary) {
                     is LiveActivityItem.ExternalLiveActivity -> when (primary.id) {
                         "recorder_active" -> HubToolId.RECORDER
@@ -259,11 +260,16 @@ class IslandStateCoordinator @Inject constructor(
                     }
                     else -> null
                 }
-                if (hubOverrideTool != null) {
+                if (hubOverrideTool != null || settings.opensOn == IslandOpenDestination.HUB) {
+                    val chosenTool = hubOverrideTool
+                        ?: relatedToolForActivity(primary)?.takeIf { it in settings.enabledToolsOrder }
+                        ?: state.activeHubTool.takeIf { it in settings.enabledToolsOrder }
+                        ?: settings.enabledToolsOrder.firstOrNull()
+                        ?: HubToolId.OVERVIEW
                     _uiState.update {
                         it.copy(
                             presentationMode = IslandPresentationMode.EXPANDED_HUB,
-                            activeHubTool = hubOverrideTool,
+                            activeHubTool = chosenTool,
                             hubOpenInSettings = false
                         )
                     }

@@ -83,6 +83,8 @@ class OverlayWindowHost @Inject constructor(
     private var stateCollectorJob: Job? = null
     private var shrinkDelayJob: Job? = null
     private var lastAppliedSignature: String = ""
+    private var wasExpanded: Boolean = false
+    private var lastExpandedAtMs: Long = 0L
 
     private val callbacks = IslandCallbacks(
         onTap = { coordinator.onTapIsland() },
@@ -312,6 +314,8 @@ class OverlayWindowHost @Inject constructor(
                     LocalConfiguration provides localized.resources.configuration
                 ) {
                     DynamicIslandTheme {
+                        val isCollapsedMode = state.presentationMode == IslandPresentationMode.IDLE ||
+                            state.presentationMode == IslandPresentationMode.COMPACT_ACTIVITY
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.TopCenter
@@ -320,7 +324,8 @@ class OverlayWindowHost @Inject constructor(
                                 uiState = state,
                                 callbacks = callbacks,
                                 isPreviewMode = false,
-                                toolHubManager = toolHubManager
+                                toolHubManager = toolHubManager,
+                                expandTouchHitZone = isCollapsedMode
                             )
                         }
                     }
@@ -331,6 +336,10 @@ class OverlayWindowHost @Inject constructor(
         val container = IslandHostRootContainer(
             context = hostContext,
             onOutsideTouch = {
+                // Ignore synthetic ACTION_OUTSIDE emitted immediately during expand flag/focus transition
+                if (android.os.SystemClock.elapsedRealtime() - lastExpandedAtMs < 400L) {
+                    return@IslandHostRootContainer
+                }
                 val st = coordinator.uiState.value
                 val mode = st.presentationMode
                 if (mode != IslandPresentationMode.IDLE &&
@@ -403,6 +412,13 @@ class OverlayWindowHost @Inject constructor(
             }
         }
 
+        val isNowExpanded = state.presentationMode != IslandPresentationMode.IDLE &&
+            state.presentationMode != IslandPresentationMode.COMPACT_ACTIVITY
+        if (isNowExpanded && !wasExpanded) {
+            lastExpandedAtMs = android.os.SystemClock.elapsedRealtime()
+        }
+        wasExpanded = isNowExpanded
+
         val target = buildIslandLayoutParams(currentWindowType, state)
         val sig = "${target.width}_${target.height}_${target.x}_${target.y}_${target.flags}_${target.gravity}"
         if (sig == lastAppliedSignature || !container.isAttachedToWindow) return
@@ -452,16 +468,16 @@ class OverlayWindowHost @Inject constructor(
             0f
         }
 
+        val isExpanded = state.presentationMode != IslandPresentationMode.IDLE &&
+            state.presentationMode != IslandPresentationMode.COMPACT_ACTIVITY
         val padPx = (24f * density).toInt()
         val topGlowPadPx = 0
         val contentWpx = ((boxW.value + splitExtraDp) * density).toInt()
         val contentHpx = (boxH.value * density).toInt()
-        val winW = contentWpx + padPx
-        val winH = contentHpx + padPx + topGlowPadPx
 
         val edge = state.settings.islandScreenEdge
-        val screenW = state.cutout.screenWidthPx.coerceAtLeast(winW)
-        val screenH = state.cutout.screenHeightPx.coerceAtLeast(winH)
+        val screenW = state.cutout.screenWidthPx.coerceAtLeast(contentWpx + padPx)
+        val screenH = state.cutout.screenHeightPx.coerceAtLeast(contentHpx + padPx)
 
         val leftX = when (edge) {
             IslandScreenEdge.LEFT -> (8f * density).toInt()
@@ -474,8 +490,8 @@ class OverlayWindowHost @Inject constructor(
             )
         }
         val topY = when (edge) {
-            IslandScreenEdge.BOTTOM -> (screenH - winH - (14f * density).toInt()).coerceAtLeast(0)
-            IslandScreenEdge.LEFT, IslandScreenEdge.RIGHT -> ((screenH - winH) / 2).coerceAtLeast(0)
+            IslandScreenEdge.BOTTOM -> (screenH - (contentHpx + padPx) - (14f * density).toInt()).coerceAtLeast(0)
+            IslandScreenEdge.LEFT, IslandScreenEdge.RIGHT -> ((screenH - (contentHpx + padPx)) / 2).coerceAtLeast(0)
             IslandScreenEdge.TOP -> (CutoutDetector.computeTopY(
                 cutout = state.cutout,
                 islandHeightPx = contentHpx.toFloat(),
@@ -484,8 +500,29 @@ class OverlayWindowHost @Inject constructor(
             ) - topGlowPadPx).coerceAtLeast(0)
         }
 
-        val isExpanded = state.presentationMode != IslandPresentationMode.IDLE &&
-            state.presentationMode != IslandPresentationMode.COMPACT_ACTIVITY
+        // In collapsed states (IDLE / COMPACT_ACTIVITY), provide a generous invisible touch hit-zone
+        // centered around the camera cutout that also extends 18dp below the status bar so thumb taps
+        // reliably trigger even in fallback TYPE_APPLICATION_OVERLAY mode on HyperOS/MIUI/Android 12+.
+        val winW = if (!isExpanded) {
+            maxOf(contentWpx + (28f * density).toInt(), (124f * density).toInt())
+                .coerceAtMost(screenW)
+        } else {
+            contentWpx + padPx
+        }
+        val winH = if (!isExpanded) {
+            val minTouchBottomPx = if (edge == IslandScreenEdge.TOP) {
+                state.cutout.statusBarHeightPx + (18f * density).toInt()
+            } else {
+                topY + contentHpx + (24f * density).toInt()
+            }
+            maxOf(
+                contentHpx + (24f * density).toInt(),
+                (minTouchBottomPx - topY).coerceAtLeast((58f * density).toInt())
+            ).coerceAtMost((92f * density).toInt())
+        } else {
+            contentHpx + padPx + topGlowPadPx
+        }
+
         val needsKeyboard = state.replyInputTargetKey != null ||
             state.presentationMode == IslandPresentationMode.EXPANDED_HUB
 
@@ -509,6 +546,7 @@ class OverlayWindowHost @Inject constructor(
             flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
         }
 
+        val horizontalSlack = (winW - contentWpx).coerceAtLeast(0)
         return WindowManager.LayoutParams(
             winW,
             winH,
@@ -517,7 +555,7 @@ class OverlayWindowHost @Inject constructor(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (leftX - padPx / 2).coerceAtLeast(0)
+            x = (leftX - horizontalSlack / 2).coerceIn(0, (screenW - winW).coerceAtLeast(0))
             y = topY
             softInputMode = if (needsKeyboard) {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN

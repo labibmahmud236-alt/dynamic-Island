@@ -208,6 +208,7 @@ data class IslandSettings(
     val hubStyleMode: CrestVisualStyle = CrestVisualStyle.CREST,
     val hubColorPreset: CrestColorPreset = CrestColorPreset.CREST_SLATE,
     val hubDockStyle: HubDockStyle = HubDockStyle.CREST_PILL,
+    val hubIconStyle: HubIconStyle = HubIconStyle.CLASSIC_DEFAULT,
     val hubPureBlack: Boolean = false,
     val localCalendarEvents: List<CustomCalendarEventUi> = emptyList(),
     val settingsRevision: Int = 3

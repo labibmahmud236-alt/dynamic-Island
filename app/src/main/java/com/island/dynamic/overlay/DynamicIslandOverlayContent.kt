@@ -20,9 +20,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,6 +95,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -120,6 +121,7 @@ import com.island.dynamic.data.repository.CallCommand
 import com.island.dynamic.data.repository.MediaCommand
 import com.island.dynamic.data.repository.QuickToggleCommand
 import com.island.dynamic.domain.model.ClosedIslandStyle
+import com.island.dynamic.domain.model.DoubleTapAction
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandNotification
 import com.island.dynamic.domain.model.IslandPresentationMode
@@ -164,6 +166,7 @@ fun DynamicIslandSurface(
     callbacks: IslandCallbacks,
     isPreviewMode: Boolean = false,
     toolHubManager: ToolHubManager? = null,
+    expandTouchHitZone: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -221,68 +224,147 @@ fun DynamicIslandSurface(
     val showSecondaryBubble = mode == IslandPresentationMode.COMPACT_ACTIVITY &&
         uiState.secondaryActivity != null
 
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        val gestureMod = if (mode == IslandPresentationMode.IDLE ||
-            mode == IslandPresentationMode.COMPACT_ACTIVITY ||
-            mode == IslandPresentationMode.BANNER
-        ) {
-            Modifier
-                .pointerInput(settings.hapticEnabled, settings.hapticStrength) {
-                    detectTapGestures(
-                        onTap = {
-                            triggerHaptic(context, settings)
-                            callbacks.onTap()
-                        },
-                        onLongPress = {
-                            triggerHaptic(context, settings, heavy = true)
-                            callbacks.onLongPress()
-                        },
-                        onDoubleTap = {
-                            triggerHaptic(context, settings)
-                            callbacks.onDoubleTap()
-                        }
-                    )
-                }
-                .pointerInput(mode) {
-                    var totalDx = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { totalDx = 0f },
-                        onHorizontalDrag = { _, dragAmount -> totalDx += dragAmount },
-                        onDragEnd = {
-                            if (kotlin.math.abs(totalDx) > 48f) {
-                                triggerHaptic(context, settings)
-                                callbacks.onSwipeHorizontal(totalDx > 0f)
-                            }
-                        }
-                    )
-                }
-                .pointerInput(mode) {
-                    var totalDy = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { totalDy = 0f },
-                        onVerticalDrag = { _, dragAmount -> totalDy += dragAmount },
-                        onDragEnd = {
-                            if (totalDy > 42f) {
-                                triggerHaptic(context, settings)
-                                callbacks.onSwipeDown()
-                            }
-                        }
-                    )
-                }
-        } else {
-            Modifier
-        }
+    val latestCallbacks by rememberUpdatedState(callbacks)
+    val latestSettings by rememberUpdatedState(settings)
+    val latestMode by rememberUpdatedState(mode)
 
-        Box(
-            modifier = Modifier
-                .size(width = animWidth.coerceAtLeast(1.dp), height = animHeight.coerceAtLeast(1.dp))
-                .islandVisualDecor(visuals = visuals, cornerRadius = animCorner.coerceAtLeast(0.dp))
-                .then(gestureMod)
+    val isGestureActiveMode = mode == IslandPresentationMode.IDLE ||
+        mode == IslandPresentationMode.COMPACT_ACTIVITY ||
+        mode == IslandPresentationMode.BANNER
+
+    // Unified single-pass gesture handler (zero drag/tap conflict, forgiving top-bezel thumb slop,
+    // instant single-tap when double-tap is disabled, clean 185ms double-tap disambiguation otherwise).
+    val gestureMod = if (isGestureActiveMode) {
+        Modifier.pointerInput(isPreviewMode, expandTouchHitZone) {
+            val tapSlopPx = 24.dp.toPx()
+            val swipeDownPx = 34.dp.toPx()
+            val swipeHorizPx = 36.dp.toPx()
+            val longPressMs = 460L
+            val doubleTapWindowMs = 185L
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (down.isConsumed) return@awaitEachGesture
+                val pointerId = down.id
+                val startPos = down.position
+                val downTime = android.os.SystemClock.uptimeMillis()
+                var lastPos = startPos
+                var maxDist = 0f
+                var longPressFired = false
+                var consumedByChild = false
+
+                while (true) {
+                    val elapsed = android.os.SystemClock.uptimeMillis() - downTime
+                    val event = if (!consumedByChild && maxDist <= tapSlopPx && elapsed < longPressMs) {
+                        val remaining = (longPressMs - elapsed).coerceAtLeast(1L)
+                        withTimeoutOrNull(remaining) {
+                            awaitPointerEvent(PointerEventPass.Main)
+                        }
+                    } else {
+                        awaitPointerEvent(PointerEventPass.Main)
+                    }
+                    if (event == null) {
+                        if (!consumedByChild && maxDist <= tapSlopPx) {
+                            longPressFired = true
+                            triggerHaptic(context, latestSettings, heavy = true)
+                            latestCallbacks.onLongPress()
+                            // Drain until finger lifts
+                            while (true) {
+                                val next = awaitPointerEvent(PointerEventPass.Main)
+                                next.changes.forEach { it.consume() }
+                                if (next.changes.none { it.pressed }) break
+                            }
+                            break
+                        }
+                    } else {
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                        if (change == null) break
+                        if (change.isConsumed) consumedByChild = true
+                        lastPos = change.position
+                        val d = kotlin.math.hypot(
+                            (lastPos.x - startPos.x).toDouble(),
+                            (lastPos.y - startPos.y).toDouble()
+                        ).toFloat()
+                        if (d > maxDist) maxDist = d
+                        if (!change.pressed) {
+                            if (!consumedByChild) change.consume()
+                            break
+                        }
+                    }
+                }
+
+                if (longPressFired || consumedByChild) return@awaitEachGesture
+
+                val dx = lastPos.x - startPos.x
+                val dy = lastPos.y - startPos.y
+                val absDx = kotlin.math.abs(dx)
+                val absDy = kotlin.math.abs(dy)
+
+                when {
+                    dy > swipeDownPx && dy > absDx * 1.15f -> {
+                        triggerHaptic(context, latestSettings)
+                        latestCallbacks.onSwipeDown()
+                    }
+                    absDx > swipeHorizPx && absDx > absDy * 1.15f -> {
+                        triggerHaptic(context, latestSettings)
+                        latestCallbacks.onSwipeHorizontal(dx > 0f)
+                    }
+                    else -> {
+                        val wantsDoubleTap = latestSettings.doubleTapAction != DoubleTapAction.NONE &&
+                            latestMode != IslandPresentationMode.BANNER
+                        if (!wantsDoubleTap) {
+                            triggerHaptic(context, latestSettings)
+                            latestCallbacks.onTap()
+                        } else {
+                            val secondDown = withTimeoutOrNull(doubleTapWindowMs) {
+                                awaitFirstDown(requireUnconsumed = false)
+                            }
+                            if (secondDown == null) {
+                                triggerHaptic(context, latestSettings)
+                                latestCallbacks.onTap()
+                            } else {
+                                // Drain second tap up
+                                val secondId = secondDown.id
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Main)
+                                    val ch = ev.changes.firstOrNull { it.id == secondId } ?: ev.changes.firstOrNull()
+                                    if (ch == null || !ch.pressed) {
+                                        ch?.consume()
+                                        break
+                                    }
+                                }
+                                triggerHaptic(context, latestSettings)
+                                latestCallbacks.onDoubleTap()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    val outerHitMod = if (expandTouchHitZone && isGestureActiveMode) {
+        modifier.fillMaxSize().then(gestureMod)
+    } else {
+        modifier
+    }
+
+    Box(
+        modifier = outerHitMod,
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(width = animWidth.coerceAtLeast(1.dp), height = animHeight.coerceAtLeast(1.dp))
+                    .islandVisualDecor(visuals = visuals, cornerRadius = animCorner.coerceAtLeast(0.dp))
+                    .then(if (expandTouchHitZone) Modifier else gestureMod)
+            ) {
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
@@ -380,6 +462,7 @@ fun DynamicIslandSurface(
                     callbacks.onSwipeHorizontal(true)
                 }
             )
+        }
         }
     }
 }

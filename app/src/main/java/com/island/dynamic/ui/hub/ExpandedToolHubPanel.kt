@@ -274,12 +274,13 @@ fun ExpandedToolHubPanel(
 
             Spacer(Modifier.height(if (uiState.settings.hubDockStyle.hasFloatingHeadroom) 2.dp else 6.dp))
 
-            // Customizable Tool-Hub Bottom Dock Bar (17 selectable designer styles)
+            // Customizable Tool-Hub Bottom Dock Bar (17 bar styles × 16 icon packs)
             HubDockNavBar(
                 tools = enabledTools,
                 activeTool = resolvedTool,
                 style = uiState.settings.hubDockStyle,
                 palette = palette,
+                iconStyle = uiState.settings.hubIconStyle,
                 reducedMotion = uiState.settings.reducedMotion,
                 onSelectTool = onSelectTool,
                 onOpenSettings = onOpenSettings

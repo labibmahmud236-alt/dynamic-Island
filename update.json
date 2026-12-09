@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.6",
-  "versionName": "1.0.6",
-  "versionCode": 7,
-  "releaseTitle": "Dynamic Island v1.0.6 — 17 Designer Hub Dock Bar Styles",
-  "changelog": "• Added 16 new animated Hub bottom dock bar UI styles (17 total with Crest Classic): Minimal Slide Bar, Top Notch Dot, Soft Square Tile, Clean Light Pill, Crimson Arch Card, Dark Crimson Wave, Minimal Homebar Orb, Liquid Pink Hill, Concave Neon Orb, Floating Ring Notch, Magic Ring Blue/Pink/Purple/Lime/Ruby, and Neon Spotlight Beam\n• Added interactive Live Playground & full visual style gallery in Customize -> Hub Dock Bar Styles and quick-switcher in Settings -> Appearance\n• Styles apply instantaneously across both the Floating Dynamic Island Expanded Hub and the in-app Hub tab with smooth spring physics",
-  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.6/DynamicIsland-v1.0.6-arm64-v8a.apk",
-  "apkSizeBytesArm64": 96375566,
-  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.6/DynamicIsland-v1.0.6-armeabi-v7a.apk",
-  "apkSizeBytesArmv7": 87950120,
-  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.6/DynamicIsland-v1.0.6-arm64-v8a.apk",
-  "apkSizeBytes": 96375566,
-  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.6"
+  "tagName": "v1.0.7",
+  "versionName": "1.0.7",
+  "versionCode": 8,
+  "releaseTitle": "Dynamic Island v1.0.7 — Tap Fix, 16 Hub Icon Packs & Slimmer Dock Bars",
+  "changelog": "• Fixed Dynamic Island tap/click not opening the Expanded Tool-Hub: replaced conflicting tap/drag gesture detectors with a unified single-pass gesture handler, expanded the touch hit-zone around & just below the camera cutout (works reliably in both Accessibility and Standard Overlay modes), added a 400ms outside-touch grace period, and honored Opens: Tool Hub directly\n• Added 15 new designer Hub Icon Packs (16 total with Classic Vector): Amber Glass, White Disc Line, Pastel Figma Glass, Champagne Smoke, Rainbow Neon, 3D Soft Clay, Dark Neon Spot, White 3D Relief, Dreamy Bloom, Gradient Rim, Emerald Glass, Tangerine Duotone, Dark Slate Indigo, Cobalt Frosted 3D, and Mint Duotone — fully combinable with all 17 Dock Bar styles without altering bar animations\n• Slimmed down all 17 Hub Dock Bar heights, orbs, and notches by ~22-28% for a sleeker, refined look",
+  "apkUrlArm64": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.7/DynamicIsland-v1.0.7-arm64-v8a.apk",
+  "apkSizeBytesArm64": 96400142,
+  "apkUrlArmv7": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.7/DynamicIsland-v1.0.7-armeabi-v7a.apk",
+  "apkSizeBytesArmv7": 87978792,
+  "apkUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/download/v1.0.7/DynamicIsland-v1.0.7-arm64-v8a.apk",
+  "apkSizeBytes": 96400142,
+  "htmlUrl": "https://github.com/labibmahmud236-alt/dynamic-Island/releases/tag/v1.0.7"
 }
