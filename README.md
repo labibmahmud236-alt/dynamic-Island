@@ -9,7 +9,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/labibmahmud236-alt/dynamic-Island?style=for-the-badge&color=34D399&label=Download%20APK)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026–35)-1E2225?style=for-the-badge&logo=android&logoColor=34D399)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#)
-[![Tools](https://img.shields.io/badge/Hub%20Tools-34%20Modules-EDE0C4?style=for-the-badge&labelColor=282D32)](#app-screens--visual-walkthrough)
+[![Tools](https://img.shields.io/badge/Hub%20Tools-34%20Modules-EDE0C4?style=for-the-badge&labelColor=282D32)](#floating-dynamic-island--live-over-any-screen-tap-to-open-tool-hub)
 
 <br/>
 
@@ -17,7 +17,8 @@
 
 <br/>
 
-**[⬇️ Download Latest Signed APK (`arm64-v8a` / `armeabi-v7a`)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)**
+**[⬇️ Download Latest Signed APK (`arm64-v8a` / `armeabi-v7a`)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)**  
+[✨ See Live Floating Island Overlays](#floating-dynamic-island--live-over-any-screen-tap-to-open-tool-hub) · [📱 See Full In-App Studio & Customization](#full-app-interface--customization-studio-in-app-screens)
 
 </div>
 
@@ -34,9 +35,111 @@ Unlike simple notch-decoration apps, **Dynamic Island — Crest Tool-Hub** wraps
 
 ---
 
-## App Screens & Visual Walkthrough
+## Floating Dynamic Island — Live Over Any Screen (Tap-to-Open Tool-Hub)
 
-Explore every screen of the app step-by-step below so you know exactly what each page looks like and what you can do with it before installing.
+When you tap the **Dynamic Island pill** at the top of your phone from your **Home Screen** or while inside **any open app** (WhatsApp, Chrome, YouTube, PDF reader, etc.), the Dynamic Island smoothly expands into this floating interactive Tool-Hub right over your screen — no need to switch apps.
+
+- **Switch Tools Instantly:** Tap or scroll the animated bottom dock bar to jump across all floating tools.
+- **Pin & Multitask:** Tap the **Pin** icon (`📌`) in the top-right corner to keep the floating box open while you work, switch profiles (`Default`), search tools globally (`🔍`), or tap outside / press `×` anytime to collapse it back into the Dynamic Island pill.
+
+---
+
+### F1. Floating Dynamic Island — Tap-to-Open Overview Command Center
+
+<img src="docs/cards/island-01-floating-overview.jpg" width="100%" alt="Tap-to-Open Floating Dynamic Island Overview" />
+
+**Floating Screen Shown:** `Floating Dynamic Island → Overview` (Expanded Live Over Home Screen)  
+**What This Floating Box Does:**
+- Opens directly from your top camera cutout with your chosen island border theme, **animated bottom dock bar** (shown with *Liquid Hill Bump* + *Champagne Smoke* icons), and profile switcher.
+- Gives you instant access to the **live clock & date**, **current weather**, embedded **Now Playing** controls, **Focus (DND)** and **Keep Awake** quick cards, **Media Volume** & **Screen Brightness** sliders, and one-tap system toggles (Wi-Fi, Bluetooth, Flashlight, Auto-Rotate, Mic Mute, Hotspot, Lock Screen) — all floating seamlessly above your current screen.
+
+---
+
+### F2. Floating Island Music, File Converter & 4K Downloader
+
+<img src="docs/cards/island-02-floating-music-files-dl.jpg" width="100%" alt="Floating Island Music, File Converter and 4K Downloader" />
+
+**Floating Screens Shown:** `Floating Island → Island Music`, `Files Converter`, and `4K Downloader`  
+**What These Floating Boxes Do:**
+- **Floating Island Music & Radio:** Browse and stream **Bangla Gojol**, **Bangla Songs**, Trending tracks, and Auto-Radio (`Home`, `Search`, `Link`, `Player`, `Library`) right from the top of your screen without leaving your current app.
+- **Floating File Converter:** Tap `+ Pick Files`, `Paste`, or `Folder` to convert between `TXT`, `PDF`, `DOCX`, `MD`, `HTML`, `RTF`, `ODT`, `EPUB` (with full Bangla Unicode support), images + OCR, audio, and video completely offline.
+- **Floating 4K Video & Audio Downloader:** Paste any **YouTube**, **TikTok**, **Instagram**, **Facebook**, or **Pinterest** URL right into the popup island, toggle **Video** or **Audio**, inspect download history, or tap **Update Engine** anytime.
+
+---
+
+### F3. Floating Pomodoro Timer, Project To-Dos & Quick Notes
+
+<img src="docs/cards/island-03-floating-productivity.jpg" width="100%" alt="Floating Timer, To-Dos and Quick Notes" />
+
+**Floating Screens Shown:** `Floating Island → Timer`, `To-Dos`, and `Note`  
+**What These Floating Boxes Do:**
+- **Floating Timer (`Focus` / `Break` / `Watch`):** Launch 15m, 25m, or 45m Pomodoro sessions or a stopwatch directly over your study/work app — your countdown keeps ticking on the collapsed Dynamic Island pill.
+- **Floating To-Dos:** Manage project folders (`Personal`, `+ New project`), type a new task inline, and check off tasks without losing your place in another app.
+- **Floating Quick Notes:** Create or switch between saved note tabs (supports **Bangla & English** seamlessly), check live word counts, copy text, or hit **Save** in seconds.
+
+---
+
+### F4. Floating Smart Clipboard & LAN File Shelf
+
+<img src="docs/cards/island-04-floating-clipboard-shelf.jpg" width="100%" alt="Floating Clipboard and LAN File Shelf" />
+
+**Floating Screens Shown:** `Floating Island → Clipboard` & `Shelf`  
+**What These Floating Boxes Do:**
+- **Floating Clipboard:** Instantly browse and filter copied history by **All**, **Text**, **Code**, **Links**, or **Images**, search with `Filter clips...`, or tap **Paste Now** directly over any chat or form.
+- **Floating Shelf (`Send to phone`):** Pin temporary files (`+ Add File`), clipboard items (`Paste Clip`), or quick text snippets into a floating holding tray and transfer them effortlessly to another phone over Wi-Fi.
+
+---
+
+### F5. Floating Ask AI Assistant & Multi-Provider AI Usage
+
+<img src="docs/cards/island-05-floating-ai-suite.jpg" width="100%" alt="Floating Ask AI and AI Usage Tracker" />
+
+**Floating Screens Shown:** `Floating Island → Ask AI` & `AI Usage`  
+**What These Floating Boxes Do:**
+- **Floating Ask AI:** Tap one-click clipboard actions — **Summarize**, **Rephrase**, **To English**, or **বাংলায়** — or ask any prompt over the app you're reading using your own encrypted API key (`OpenAI`, `Claude`, `Gemini`, `Groq`, `DeepSeek`, `OpenRouter`, or `Ollama`).
+- **Floating AI Usage:** Glance at today's and 7-day token counts and spend across **Claude**, **ChatGPT**, **Gemini**, and **Cursor** without leaving your workflow.
+
+---
+
+### F6. Floating 7-Day Weather, Quick App Launcher & Voice Recorder
+
+<img src="docs/cards/island-06-floating-weather-launcher-recorder.jpg" width="100%" alt="Floating Weather, App Launcher and Voice Recorder" />
+
+**Floating Screens Shown:** `Floating Island → Weather`, `Launcher`, and `Recorder`  
+**What These Floating Boxes Do:**
+- **Floating Weather:** Check current temperature (`°C` / `°F`), rain chance, humidity, wind speed, sunrise/sunset, and the **7-Day Forecast** via GPS or manual city search right over any screen.
+- **Floating App Launcher:** Scroll through your installed apps, pin favorites with `+`, and jump directly into any app without going back to the home screen.
+- **Floating Voice Recorder:** Tap **• Record** to capture an instant voice memo at any moment while the Dynamic Island pill shows a live recording indicator.
+
+---
+
+### F7. Floating Translator, Multi-Line Smart Calc & Daily Habits
+
+<img src="docs/cards/island-07-floating-translate-calc-habits.jpg" width="100%" alt="Floating Translator, Smart Calc and Habit Tracker" />
+
+**Floating Screens Shown:** `Floating Island → Translate`, `Calc`, and `Habits`  
+**What These Floating Boxes Do:**
+- **Floating Translate:** Auto-detect languages and translate seamlessly between **English** and **Bangla (বাংলা)** with Offline ML Kit + Online fallback, audio pronunciation, and one-tap copy.
+- **Floating Smart Calc (`Pad` / `Keys` / `Units`):** Type multiple equations and unit conversions at once (`5 km in miles`, `20% of 1500`, `(250 + 50) * 1.15`, `100 c to f`) and tap any glowing green answer to copy it immediately.
+- **Floating Habits:** Add new daily habits and tick off today's goals from anywhere on your phone.
+
+---
+
+### F8. Floating Camera Teleprompter, Code Scratchpad & Hardware Monitor
+
+<img src="docs/cards/island-08-floating-creator-dev.jpg" width="100%" alt="Floating Teleprompter, Code Scratchpad and Hardware Monitor" />
+
+**Floating Screens Shown:** `Floating Island → Prompter`, `Code Scratchpad`, and `Hardware`  
+**What These Floating Boxes Do:**
+- **Floating Teleprompter:** Position your script right beneath your front selfie camera while recording video, adjust reading speed (`WPM`) & font `Size`, and press **▶ Play** to auto-scroll smoothly.
+- **Floating Code Scratchpad:** Write, syntax-highlight, and execute **JavaScript**, **HTML**, **JSON**, or **Math** code live inside the popup island (`▶ Run`), then **Copy** or **Save to Files**.
+- **Floating Hardware Monitor:** Check device model, Android SDK version, CPU cores/ABI, real-time **RAM** bar, free **Storage**, and live **Battery % & temperature (°C)** at a glance over any game or app.
+
+---
+
+## Full App Interface & Customization Studio (In-App Screens)
+
+Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard, Live Sandbox, all Tool-Hub modules, 17 Dock Bar Styles, 16 Designer Icon Packs, Cutout Positioning, and Settings:
 
 ---
 
