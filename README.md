@@ -4,7 +4,7 @@
 
 # Dynamic Island — Crest Tool-Hub Edition
 
-**iPhone-style Interactive Dynamic Island + 34-Tool Floating Command Hub, Built-In Online Music Streamer, Offline 4K Video Downloader, 17 Animated Dock Bars & 16 Designer Icon Packs — Built in Native Kotlin & Jetpack Compose.**
+**iPhone-style Interactive Dynamic Island + 34-Tool Floating Command Hub, 23 App & Hub UI Themes, Built-In Online Music Streamer, Offline 4K Video Downloader, 17 Animated Dock Bars & 16 Designer Icon Packs — Built in Native Kotlin & Jetpack Compose.**
 
 [![Latest Release](https://img.shields.io/github/v/release/labibmahmud236-alt/dynamic-Island?style=for-the-badge&color=34D399&label=Download%20APK)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026–35)-1E2225?style=for-the-badge&logo=android&logoColor=34D399)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)
@@ -30,7 +30,7 @@ Unlike simple notch-decoration apps, **Dynamic Island — Crest Tool-Hub** wraps
 
 - **One-Tap Floating Tool-Hub (34 Tools)** — Tap the Dynamic Island anytime to open Overview controls, Music Streamer, Universal File Converter, 4K Video Downloader, Ask AI, Clipboard, Notes, Calculator, Code Runner, Weather, Calendar, Capture, and more.
 - **Built-In Auto-Updater** — Automatically checks GitHub Releases on launch and downloads updates directly inside the app with 10x parallel Range acceleration and one-tap APK install.
-- **272 Dock Personalization Combos** — Combine any of **17 animated bottom dock bar designs** with any of **16 designer icon packs**, plus **9 Dynamic Island themes** and pixel-exact camera cutout positioning.
+- **23 App & Floating Hub UI Themes + 272 Dock Combos** — Transform both the main app and the Floating Dynamic Island Expanded Hub with **9 Designer UI Kits** (*Crest Slate*, *Blush Clay*, *Nordic Slate*, *Liquid Glass*, *Sage Dune*, *Coral OS*, *Solar Neo*, *Olive Kit*, *Calm Forest*) + **14 Developer Palettes**, **17 animated bottom dock bar designs**, **16 designer icon packs**, **9 Dynamic Island border themes**, and pixel-exact camera cutout positioning.
 - **Privacy First** — Zero default telemetry, local encrypted Keystore storage for API keys & Vault entries, and full on-device file conversion with Bangla Unicode support.
 
 ---
@@ -300,11 +300,24 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 **Screens Shown:** `Customize` Home Directory (Top & Bottom Scroll)  
 **What This Screen Does:**
-- Gives you a single, cleanly organized visual studio with a **pinned Live Interactive Preview** at the top and 7 dedicated personalization pages: **Dimensions & Cutout Position**, **Island Themes**, **Hub Dock Bar Styles**, **Hub Icon Packs**, **Animation & Interaction**, **Custom Status Bar**, and **Backup & Restore (JSON)**.
+- Gives you a single, cleanly organized visual studio with a **pinned Live Interactive Preview** at the top and 8 dedicated personalization pages: **App & Hub UI Themes**, **Dimensions & Cutout Position**, **Island Themes**, **Hub Dock Bar Styles**, **Hub Icon Packs**, **Animation & Interaction**, **Custom Status Bar**, and **Backup & Restore (JSON)**.
 
 ---
 
-### 15. Pixel-Exact Dimensions & Camera Cutout Positioning
+### 15. 23 App & Floating Hub UI Themes (9 Designer UI Kits + 14 Palettes)
+
+<img src="docs/cards/card-20-app-ui-themes.jpg" width="100%" alt="23 App and Hub UI Themes Studio" />
+
+**Screens Shown:** `Customize → App & Hub UI Themes` (Top Designer UI Kits Gallery & Bottom Surface Geometry / 14 Palettes)  
+**What This Screen Does:**
+- **Transforms BOTH the Main App & Floating Dynamic Island Hub Instantly:** Tap any theme to re-skin the entire app (Dashboard, Hub, Customize, Apps, Settings, Navigation Bar) AND the popup Floating Dynamic Island Tool-Hub window simultaneously with matching colors, typography contrast, and surface finishes.
+- **Live Interactive Theme Preview:** Preview primary/secondary buttons, toggle switch, slider bar, color swatches, and surface style badge (`Soft 3D`, `Wireframe`, `Glass`, `Organic`, `Cyber`, `Slate`) right at the top of the studio.
+- **9 Designer UI Kits:** Choose from **Crest Slate**, **Blush Clay** *(Soft 3D warm cream & dusty peach)*, **Nordic Slate** *(matte blue-grey wireframe)*, **Liquid Glass** *(frosted pearl glass with iris violet & aqua glow)*, **Sage Dune** *(celadon sage & terracotta amber)*, **Coral OS** *(dark petrol teal & glowing coral)*, **Solar Neo** *(pure white tactile neomorphism & sunny gold)*, **Olive Kit** *(warm ivory & deep olive `#556347`)*, and **Calm Forest** *(serene ivory, forest green `#0F5132` & mint)*.
+- **Geometry, Pure Black AMOLED & 14 Developer Palettes:** Switch between **Crest** crisp geometric corners or **Material** softer pills, toggle **Pure Black AMOLED (`#000000`)** on dark themes, or pick from 14 classic palettes (`Pure Black`, `Dark`, `Light`, `One Dark Pro`, `GitHub Dark/Light`, `Dracula`, `Night Owl`, `Catppuccin Mocha/Latte`, `Nord`, `Rosé Pine`, `Gruvbox Dark`, `Everforest`).
+
+---
+
+### 16. Pixel-Exact Dimensions & Camera Cutout Positioning
 
 <img src="docs/cards/card-15-dimensions-cutout.jpg" width="100%" alt="Dimensions and Camera Cutout Alignment" />
 
@@ -315,7 +328,7 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 ---
 
-### 16. 9 Dynamic Island Visual Themes & Fluid Spring Physics
+### 17. 9 Dynamic Island Visual Themes & Fluid Spring Physics
 
 <img src="docs/cards/card-16-themes-animation.jpg" width="100%" alt="9 Island Themes and Animation Physics" />
 
@@ -326,7 +339,7 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 ---
 
-### 17. 17 Animated Hub Bottom Dock Bar Designs
+### 18. 17 Animated Hub Bottom Dock Bar Designs
 
 <img src="docs/cards/card-17-hub-dock-styles.jpg" width="100%" alt="17 Animated Hub Dock Bar Styles" />
 
@@ -336,7 +349,7 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 ---
 
-### 18. 16 Designer Hub Icon Packs (272 Bar × Icon Combinations)
+### 19. 16 Designer Hub Icon Packs (272 Bar × Icon Combinations)
 
 <img src="docs/cards/card-18-hub-icon-packs.jpg" width="100%" alt="16 Designer Hub Icon Packs" />
 
@@ -346,7 +359,7 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 ---
 
-### 19. Hub Settings, Bangla Language & Pro Status Bar Mods
+### 20. Hub Settings, Bangla Language & Pro Status Bar Mods
 
 <img src="docs/cards/card-19-settings-pro.jpg" width="100%" alt="Settings Hub and History and Pro Bar Mods" />
 
