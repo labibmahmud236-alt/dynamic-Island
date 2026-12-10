@@ -159,4 +159,11 @@
     <string name="qs_tile_hub">Island Tool-Hub</string>
     <string name="nav_hub">Hub</string>
     <string name="nav_settings">Settings</string>
+    <string name="host_mode_above_bar">Mode: Above Status Bar (Accessibility Overlay Active)</string>
+    <string name="host_mode_below_bar">Mode: Standard Overlay (Positioned Below Status Bar — Enable Accessibility for Camera Cutout)</string>
+    <string name="a11y_banner_title">Float Dynamic Island Above Status Bar</string>
+    <string name="a11y_banner_desc">Android places standard overlays underneath the Status Bar (Wi-Fi/Battery/Clock). Right now the island is shifted below the Status Bar so your taps work — turn ON Accessibility Service to float it directly over the camera cutout ABOVE the Status Bar.</string>
+    <string name="a11y_banner_paused_title">Accessibility Paused by System / Update</string>
+    <string name="a11y_banner_paused_desc">Android/MIUI paused Dynamic Island Accessibility Service after an update. Open Accessibility Settings and toggle Dynamic Island OFF then ON once so it floats ABOVE the Status Bar again.</string>
+    <string name="a11y_banner_cta">Open Accessibility Settings</string>
 </resources>

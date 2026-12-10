@@ -58,6 +58,7 @@ class IslandAccessibilityService : AccessibilityService() {
 
     private val rectBuffer = Rect()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var colorLookupJob: Job? = null
     private var pixelSampleJob: Job? = null
     private var statusWatchJob: Job? = null
@@ -98,9 +99,16 @@ class IslandAccessibilityService : AccessibilityService() {
                 owner = this
             )
             IslandForegroundService.start(this)
+            // Post-connect verification guarantees MIUI/HyperOS WindowManager stays on TYPE_ACCESSIBILITY_OVERLAY
+            mainScope.launch {
+                delay(450L)
+                if (activeInstance === this@IslandAccessibilityService) {
+                    overlayWindowHost.ensureHealthy(this@IslandAccessibilityService)
+                }
+            }
         }
         serviceEnableWatchJob?.cancel()
-        serviceEnableWatchJob = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+        serviceEnableWatchJob = mainScope.launch {
             coordinator.uiState
                 .map { it.settings.serviceEnabled }
                 .distinctUntilChanged()
@@ -190,6 +198,7 @@ class IslandAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         teardown()
+        mainScope.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -539,6 +548,8 @@ class IslandAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var activeInstance: IslandAccessibilityService? = null
+
+        fun isRunning(): Boolean = activeInstance != null
 
         fun isEnabled(context: Context): Boolean {
             val expected = ComponentName(context, IslandAccessibilityService::class.java)

@@ -16,6 +16,8 @@ import com.island.dynamic.system.notification.IslandNotificationListenerService
 data class PermissionHealth(
     val overlayGranted: Boolean = false,
     val accessibilityGranted: Boolean = false,
+    val accessibilityEnabledInSettings: Boolean = false,
+    val accessibilityRunning: Boolean = false,
     val notificationListenerGranted: Boolean = false,
     val postNotificationsGranted: Boolean = true,
     val phoneAndCallsGranted: Boolean = false,
@@ -69,9 +71,14 @@ object PermissionHelper {
             true
         }
 
+        val a11yEnabledInSettings = IslandAccessibilityService.isEnabled(context)
+        val a11yRunning = IslandAccessibilityService.isRunning()
+
         return PermissionHealth(
             overlayGranted = Settings.canDrawOverlays(context),
-            accessibilityGranted = IslandAccessibilityService.isEnabled(context),
+            accessibilityGranted = a11yEnabledInSettings && a11yRunning,
+            accessibilityEnabledInSettings = a11yEnabledInSettings,
+            accessibilityRunning = a11yRunning,
             notificationListenerGranted = IslandNotificationListenerService.isEnabled(context),
             postNotificationsGranted = postNotif,
             phoneAndCallsGranted = phoneGranted,

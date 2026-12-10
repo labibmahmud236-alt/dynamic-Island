@@ -374,8 +374,8 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 1. Go to **[GitHub Releases](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)**.
 2. Download the matching signed APK for your device:
-   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.11-arm64-v8a.apk`
-   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.11-armeabi-v7a.apk`
+   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.12-arm64-v8a.apk`
+   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.12-armeabi-v7a.apk`
 3. Install the APK, open **Dynamic Island**, and complete the quick **Guided Setup Wizard** (grant **Display Over Other Apps**, **Accessibility Service** for top-cutout touch & overlay coverage, and **Notification Access**).
 4. Once installed, future updates arrive automatically inside **Home → App Updates**!
 

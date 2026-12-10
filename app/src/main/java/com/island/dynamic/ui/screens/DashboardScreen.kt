@@ -56,6 +56,7 @@ import com.island.dynamic.system.update.getAppUpdateManager
 import com.island.dynamic.ui.components.LivePreviewBanner
 import com.island.dynamic.ui.state.MainViewModel
 import com.island.dynamic.ui.state.PermissionHealth
+import com.island.dynamic.ui.state.PermissionHelper
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,6 +78,68 @@ fun DashboardScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        // Above-Status-Bar Accessibility Recovery Banner (shown whenever running below System Status Bar)
+        if (uiState.settings.serviceEnabled && !uiState.isAboveStatusBarOverlay) {
+            item {
+                val context = LocalContext.current
+                val pausedByOem = health.accessibilityEnabledInSettings && !health.accessibilityRunning
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFFFFF7ED)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.5.dp,
+                        Color(0xFFF59E0B)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Error,
+                                contentDescription = null,
+                                tint = Color(0xFFD97706),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (pausedByOem) R.string.a11y_banner_paused_title
+                                    else R.string.a11y_banner_title
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = Color(0xFF92400E)
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                if (pausedByOem) R.string.a11y_banner_paused_desc
+                                else R.string.a11y_banner_desc
+                            ),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = Color(0xFF78350F)
+                        )
+                        Button(
+                            onClick = { PermissionHelper.openAccessibilitySettings(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(stringResource(R.string.a11y_banner_cta))
+                        }
+                    }
+                }
+            }
         }
 
         // Live Interactive Preview
@@ -127,14 +190,14 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         val hostLabel = when {
-                            uiState.isAccessibilityActive -> "Mode: Accessibility Overlay (Full)"
-                            uiState.isOverlayServiceRunning -> "Mode: Standard Window Overlay"
+                            uiState.isAboveStatusBarOverlay -> stringResource(R.string.host_mode_above_bar)
+                            uiState.isOverlayServiceRunning -> stringResource(R.string.host_mode_below_bar)
                             else -> "Overlay idle — grant permissions in Setup"
                         }
                         Text(
                             text = hostLabel,
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = if (uiState.isAboveStatusBarOverlay) Color(0xFF16A34A) else Color(0xFFD97706),
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }

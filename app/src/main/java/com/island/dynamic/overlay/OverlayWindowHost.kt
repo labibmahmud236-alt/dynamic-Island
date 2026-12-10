@@ -35,6 +35,7 @@ import com.island.dynamic.MainActivity
 import com.island.dynamic.core.logging.CrashLogger
 import com.island.dynamic.core.util.LocaleHelper
 import com.island.dynamic.data.repository.IslandStateCoordinator
+import com.island.dynamic.domain.model.CutoutGeometry
 import com.island.dynamic.domain.model.DoubleTapAction
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandScreenEdge
@@ -168,8 +169,19 @@ class OverlayWindowHost @Inject constructor(
         refreshCutout()
         val initialState = coordinator.uiState.value
 
-        mountStatusBarWindow(hostContext, wm, windowType, initialState)
-        mountIslandWindow(hostContext, wm, windowType, initialState)
+        if (initialState.settings.statusBarEnabled) {
+            mountStatusBarWindow(hostContext, wm, windowType, initialState)
+        }
+        val islandAdded = mountIslandWindow(hostContext, wm, windowType, initialState)
+        if (!islandAdded) {
+            detachInternal()
+            crashLogger.logInfo("OverlayHost", "Initial addView failed (type=$windowType); scheduling self-heal")
+            scope.launch {
+                delay(400L)
+                ensureHealthy(hostContext)
+            }
+            return
+        }
 
         stateCollectorJob = scope.launch {
             coordinator.uiState.collectLatest { state ->
@@ -178,7 +190,10 @@ class OverlayWindowHost @Inject constructor(
         }
 
         coordinator.setServiceRunningState(true)
-        crashLogger.logInfo("OverlayHost", "Attached overlay windows (type=$windowType)")
+        coordinator.setOverlayAboveStatusBar(
+            windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        )
+        crashLogger.logInfo("OverlayHost", "Attached overlay windows (type=$windowType, aboveStatusBar=${windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY})")
     }
 
     fun detachIfOwner(owner: Any) {
@@ -253,6 +268,36 @@ class OverlayWindowHost @Inject constructor(
         ownerToken = null
         currentWindowType = -1
         lastAppliedSignature = ""
+        coordinator.setOverlayAboveStatusBar(false)
+    }
+
+    private fun unmountStatusBarWindow() {
+        val wm = windowManager
+        statusBarView?.let { v ->
+            runCatching { wm?.removeViewImmediate(v) }
+        }
+        statusBarLifecycle?.performDestroy()
+        statusBarView = null
+        statusBarLifecycle = null
+        statusBarParams = null
+    }
+
+    /**
+     * Ensures [islandRootContainer] is ALWAYS stacked strictly ABOVE [statusBarView] in WindowManager
+     * whenever the optional custom status bar window is newly mounted on the same window type.
+     */
+    private fun restackIslandAboveStatusBar() {
+        val wm = windowManager ?: return
+        val container = islandRootContainer ?: return
+        val params = islandParams ?: return
+        if (!container.isAttachedToWindow) return
+        runCatching {
+            wm.removeViewImmediate(container)
+            wm.addView(container, params)
+        }.onFailure { err ->
+            crashLogger.logError("OverlayHost", "Failed to restack island above custom status bar", err)
+            scope.launch { ensureHealthy(hostContextRef) }
+        }
     }
 
     private fun mountStatusBarWindow(
@@ -280,6 +325,7 @@ class OverlayWindowHost @Inject constructor(
             gravity = Gravity.TOP or Gravity.START
             x = 0
             y = 0
+            title = "DynamicIslandStatusBar"
             applyCutoutMode(this)
         }
         statusBarParams = params
@@ -352,7 +398,7 @@ class OverlayWindowHost @Inject constructor(
         wm: WindowManager,
         windowType: Int,
         initialState: IslandUiState
-    ) {
+    ): Boolean {
         val life = OverlayLifecycleOwner().apply { performCreate() }
         islandLifecycle = life
 
@@ -438,26 +484,34 @@ class OverlayWindowHost @Inject constructor(
         val initialBlur = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.blurBehindRadius else 0
         lastAppliedSignature = "${params.width}_${params.height}_${params.x}_${params.y}_${params.flags}_${params.gravity}_$initialBlur"
         islandRootContainer = container
-        runCatching { wm.addView(container, params) }.onFailure { err ->
+        val added = runCatching {
+            wm.addView(container, params)
+            true
+        }.getOrElse { err ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 (params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
             ) {
                 crossWindowBlurSupported = false
                 params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
                 params.blurBehindRadius = 0
-                runCatching { wm.addView(container, params) }
-                    .onFailure { crashLogger.logError("OverlayHost", "Failed to add island window", it) }
+                runCatching {
+                    wm.addView(container, params)
+                    true
+                }.getOrElse { retryErr ->
+                    crashLogger.logError("OverlayHost", "Failed to add island window", retryErr)
+                    false
+                }
             } else {
                 crashLogger.logError("OverlayHost", "Failed to add island window", err)
+                false
             }
         }
+        return added
     }
 
     private fun syncWindowLayoutParams(state: IslandUiState) {
         val wm = windowManager ?: return
         val container = islandRootContainer ?: return
-        val sbView = statusBarView
-        val sbParams = statusBarParams
         val curParams = islandParams ?: return
 
         val hideInLandscape = state.statusBar.isLandscape &&
@@ -474,25 +528,40 @@ class OverlayWindowHost @Inject constructor(
 
         container.visibility = if (shouldShow) View.VISIBLE else View.GONE
 
-        if (sbView != null && sbParams != null && sbView.isAttachedToWindow) {
-            val hideSbForFullscreen = state.settings.autoHideFullscreen && state.statusBar.isFullscreenApp
-            val hideSbForLandscapeKbd = state.settings.autoHideLandscapeKeyboard &&
-                state.statusBar.isLandscape && state.statusBar.isKeyboardOpen
-            val hideSbOnLock = state.statusBar.isDeviceLocked && !state.settings.showOnLockScreen
-            val showSbWin = state.settings.serviceEnabled &&
-                state.settings.statusBarEnabled &&
-                state.statusBar.isScreenOn &&
-                !hideSbForFullscreen &&
-                !hideSbForLandscapeKbd &&
-                !hideSbOnLock
-            val targetVis = if (showSbWin) View.VISIBLE else View.GONE
-            if (sbView.visibility != targetVis) {
-                sbView.visibility = targetVis
+        // Only keep the optional Custom Status Bar window mounted when enabled, and guarantee
+        // islandRootContainer is strictly stacked ABOVE it whenever it gets mounted.
+        if (!state.settings.statusBarEnabled) {
+            if (statusBarView != null) {
+                unmountStatusBarWindow()
             }
-            val newBarH = state.cutout.statusBarHeightPx.coerceAtLeast((28f * state.cutout.density).toInt())
-            if (sbParams.height != newBarH) {
-                sbParams.height = newBarH
-                runCatching { wm.updateViewLayout(sbView, sbParams) }
+        } else {
+            val hostCtx = hostContextRef
+            if (statusBarView == null && hostCtx != null && currentWindowType > 0) {
+                mountStatusBarWindow(hostCtx, wm, currentWindowType, state)
+                restackIslandAboveStatusBar()
+            }
+            val activeSbView = statusBarView
+            val activeSbParams = statusBarParams
+            if (activeSbView != null && activeSbParams != null && activeSbView.isAttachedToWindow) {
+                val hideSbForFullscreen = state.settings.autoHideFullscreen && state.statusBar.isFullscreenApp
+                val hideSbForLandscapeKbd = state.settings.autoHideLandscapeKeyboard &&
+                    state.statusBar.isLandscape && state.statusBar.isKeyboardOpen
+                val hideSbOnLock = state.statusBar.isDeviceLocked && !state.settings.showOnLockScreen
+                val showSbWin = state.settings.serviceEnabled &&
+                    state.settings.statusBarEnabled &&
+                    state.statusBar.isScreenOn &&
+                    !hideSbForFullscreen &&
+                    !hideSbForLandscapeKbd &&
+                    !hideSbOnLock
+                val targetVis = if (showSbWin) View.VISIBLE else View.GONE
+                if (activeSbView.visibility != targetVis) {
+                    activeSbView.visibility = targetVis
+                }
+                val newBarH = state.cutout.statusBarHeightPx.coerceAtLeast((28f * state.cutout.density).toInt())
+                if (activeSbParams.height != newBarH) {
+                    activeSbParams.height = newBarH
+                    runCatching { wm.updateViewLayout(activeSbView, activeSbParams) }
+                }
             }
         }
 
@@ -600,16 +669,16 @@ class OverlayWindowHost @Inject constructor(
                 edgePaddingDp = 12f
             )
         }
-        val topY = when (edge) {
-            IslandScreenEdge.BOTTOM -> (screenH - (contentHpx + padPx) - (14f * density).toInt()).coerceAtLeast(0)
-            IslandScreenEdge.LEFT, IslandScreenEdge.RIGHT -> ((screenH - (contentHpx + padPx)) / 2).coerceAtLeast(0)
-            IslandScreenEdge.TOP -> (CutoutDetector.computeTopY(
-                cutout = state.cutout,
-                islandHeightPx = contentHpx.toFloat(),
-                topMarginDp = state.settings.topMarginDp,
-                offsetYDp = state.settings.offsetYDp
-            ) - topGlowPadPx).coerceAtLeast(0)
-        }
+        val isA11yOverlay = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        val topY = computeOverlayTopY(
+            cutout = state.cutout,
+            edge = edge,
+            isAccessibilityOverlay = isA11yOverlay,
+            contentHpx = contentHpx,
+            padPx = padPx,
+            topMarginDp = state.settings.topMarginDp,
+            offsetYDp = state.settings.offsetYDp
+        )
 
         // In collapsed states (IDLE / COMPACT_ACTIVITY), provide a generous invisible touch hit-zone
         // centered around the camera cutout that also extends 18dp below the status bar so thumb taps
@@ -621,7 +690,7 @@ class OverlayWindowHost @Inject constructor(
             contentWpx + padPx
         }
         val winH = if (!isExpanded) {
-            val minTouchBottomPx = if (edge == IslandScreenEdge.TOP) {
+            val minTouchBottomPx = if (edge == IslandScreenEdge.TOP && isA11yOverlay) {
                 state.cutout.statusBarHeightPx + (18f * density).toInt()
             } else {
                 topY + contentHpx + (24f * density).toInt()
@@ -680,6 +749,7 @@ class OverlayWindowHost @Inject constructor(
             gravity = Gravity.TOP or Gravity.START
             x = (leftX - horizontalSlack / 2).coerceIn(0, (screenW - winW).coerceAtLeast(0))
             y = topY
+            title = "DynamicIslandOverlay"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 blurBehindRadius = if (useRealGlassBlur) {
                     resolveGlassMetrics(state.settings.hubGlassGlossiness).overlayBlurRadiusPx
@@ -700,6 +770,10 @@ class OverlayWindowHost @Inject constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            // Explicitly opt out of system status/navigation bar inset fitting on Android 11–15 so
+            // TYPE_ACCESSIBILITY_OVERLAY floats seamlessly ABOVE the status bar without OS clipping.
+            params.fitInsetsTypes = 0
+            params.isFitInsetsIgnoringVisibility = true
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -878,4 +952,45 @@ class OverlayWindowHost @Inject constructor(
             longPressFired = false
         }
     }
+}
+
+/**
+ * Pure vertical positioning helper for the Dynamic Island overlay window.
+ *
+ * - In [isAccessibilityOverlay] mode (`TYPE_ACCESSIBILITY_OVERLAY`, WindowManager layer 31 >
+ *   `TYPE_STATUS_BAR` layer 15), the island sits directly over the top camera cutout ABOVE the
+ *   phone's status bar and receives all touches first.
+ * - In fallback `TYPE_APPLICATION_OVERLAY` mode (layer 12 < `TYPE_STATUS_BAR` layer 15), Android
+ *   draws the system status bar on top of `0..statusBarHeightPx` and intercepts all touches there.
+ *   To prevent the Dynamic Island from ever being trapped underneath the Wi-Fi/clock/battery bar,
+ *   TOP-edge fallback windows automatically shift cleanly below `statusBarHeightPx + 3dp` until
+ *   Accessibility Service connects and upgrades to `TYPE_ACCESSIBILITY_OVERLAY`.
+ */
+internal fun computeOverlayTopY(
+    cutout: CutoutGeometry,
+    edge: IslandScreenEdge,
+    isAccessibilityOverlay: Boolean,
+    contentHpx: Int,
+    padPx: Int,
+    topMarginDp: Float,
+    offsetYDp: Float
+): Int {
+    val density = cutout.density.coerceAtLeast(1f)
+    val screenH = cutout.screenHeightPx.coerceAtLeast(contentHpx + padPx)
+    val baseTopY = when (edge) {
+        IslandScreenEdge.BOTTOM -> (screenH - (contentHpx + padPx) - (14f * density).toInt()).coerceAtLeast(0)
+        IslandScreenEdge.LEFT, IslandScreenEdge.RIGHT -> ((screenH - (contentHpx + padPx)) / 2).coerceAtLeast(0)
+        IslandScreenEdge.TOP -> CutoutDetector.computeTopY(
+            cutout = cutout,
+            islandHeightPx = contentHpx.toFloat(),
+            topMarginDp = topMarginDp,
+            offsetYDp = offsetYDp
+        ).coerceAtLeast(0)
+    }
+    if (edge == IslandScreenEdge.TOP && !isAccessibilityOverlay && cutout.statusBarHeightPx > 0) {
+        val clearBelowStatusBar = cutout.statusBarHeightPx + (3f * density).toInt()
+        val maxY = (screenH - contentHpx - (8f * density).toInt()).coerceAtLeast(0)
+        return maxOf(baseTopY, clearBelowStatusBar).coerceAtMost(maxY)
+    }
+    return baseTopY
 }

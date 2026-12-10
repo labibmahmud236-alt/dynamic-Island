@@ -13,11 +13,13 @@ import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandOpenBehavior
 import com.island.dynamic.domain.model.IslandOpenDestination
 import com.island.dynamic.domain.model.IslandPresentationMode
+import com.island.dynamic.domain.model.IslandScreenEdge
 import com.island.dynamic.domain.model.IslandSettings
 import com.island.dynamic.domain.model.IslandThemeStyle
 import com.island.dynamic.domain.model.IslandUiState
 import com.island.dynamic.domain.model.LiveActivityItem
 import com.island.dynamic.domain.model.StatusBarBgMode
+import com.island.dynamic.overlay.computeOverlayTopY
 import com.island.dynamic.overlay.computeTargetIslandBoxSize
 import com.island.dynamic.overlay.rendersPercentInside
 import com.island.dynamic.system.cutout.CutoutDetector
@@ -973,5 +975,70 @@ class IslandCoreUnitTests {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `overlay top Y stays over camera cutout in accessibility mode and clears status bar in fallback mode`() {
+        val cutout = CutoutGeometry(
+            hasCutout = true,
+            centerXpx = 540f,
+            topYpx = 24f,
+            widthPx = 78f,
+            heightPx = 78f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            statusBarHeightPx = 108,
+            density = 3f
+        )
+
+        // TYPE_ACCESSIBILITY_OVERLAY (layer 31 > TYPE_STATUS_BAR layer 15):
+        // Docks right over the camera cutout ABOVE the system status bar!
+        val a11yTopY = computeOverlayTopY(
+            cutout = cutout,
+            edge = IslandScreenEdge.TOP,
+            isAccessibilityOverlay = true,
+            contentHpx = 102,
+            padPx = 72,
+            topMarginDp = 4f,
+            offsetYDp = 0f
+        )
+        assertTrue("Accessibility overlay should sit in top camera cutout zone (< statusBarH)", a11yTopY < cutout.statusBarHeightPx)
+
+        // Fallback TYPE_APPLICATION_OVERLAY (layer 12 < TYPE_STATUS_BAR layer 15):
+        // Automatically clears below statusBarHeightPx + 3dp so taps are NEVER intercepted by system status bar!
+        val fallbackTopY = computeOverlayTopY(
+            cutout = cutout,
+            edge = IslandScreenEdge.TOP,
+            isAccessibilityOverlay = false,
+            contentHpx = 102,
+            padPx = 72,
+            topMarginDp = 4f,
+            offsetYDp = 0f
+        )
+        assertEquals(cutout.statusBarHeightPx + 9, fallbackTopY)
+
+        // Larger user offsetYDp is preserved in fallback mode
+        val fallbackWithOffset = computeOverlayTopY(
+            cutout = cutout,
+            edge = IslandScreenEdge.TOP,
+            isAccessibilityOverlay = false,
+            contentHpx = 102,
+            padPx = 72,
+            topMarginDp = 4f,
+            offsetYDp = 60f
+        )
+        assertTrue(fallbackWithOffset > fallbackTopY)
+
+        // BOTTOM edge is unaffected by top status bar clearance
+        val bottomY = computeOverlayTopY(
+            cutout = cutout,
+            edge = IslandScreenEdge.BOTTOM,
+            isAccessibilityOverlay = false,
+            contentHpx = 102,
+            padPx = 72,
+            topMarginDp = 4f,
+            offsetYDp = 0f
+        )
+        assertTrue(bottomY > 2000)
     }
 }

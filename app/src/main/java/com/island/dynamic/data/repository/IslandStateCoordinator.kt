@@ -87,6 +87,10 @@ class IslandStateCoordinator @Inject constructor(
         _uiState.update { it.copy(isAccessibilityActive = active) }
     }
 
+    fun setOverlayAboveStatusBar(above: Boolean) {
+        _uiState.update { it.copy(isAboveStatusBarOverlay = above) }
+    }
+
     fun updateCutoutGeometry(cutout: CutoutGeometry) {
         _uiState.update { it.copy(cutout = cutout) }
     }

@@ -236,6 +236,7 @@ data class IslandUiState(
     val quickControls: QuickControlsState = QuickControlsState(),
     val isDndScheduleActive: Boolean = false,
     val isAccessibilityActive: Boolean = false,
+    val isAboveStatusBarOverlay: Boolean = false,
     val isOverlayServiceRunning: Boolean = false,
     val replyInputTargetKey: String? = null,
     val activeHubTool: HubToolId = HubToolId.OVERVIEW,

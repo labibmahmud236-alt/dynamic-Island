@@ -159,4 +159,11 @@
     <string name="qs_tile_hub">আইল্যান্ড টুল-হাব</string>
     <string name="nav_hub">টুল হাব</string>
     <string name="nav_settings">সেটিংস</string>
+    <string name="host_mode_above_bar">মোড: স্ট্যাটাস বারের উপরে (Accessibility ওভারলে সক্রিয়)</string>
+    <string name="host_mode_below_bar">মোড: স্ট্যান্ডার্ড ওভারলে (স্ট্যাটাস বারের নিচে — উপরে নিতে Accessibility চালু করুন)</string>
+    <string name="a11y_banner_title">ডাইনামিক আইল্যান্ড স্ট্যাটাস বারের উপরে নিন</string>
+    <string name="a11y_banner_desc">Android স্ট্যান্ডার্ড ওভারলে-কে স্ট্যাটাস বারের (Wi-Fi/চার্জিং/ঘড়ি) নিচে রাখে। তাই ট্যাপ কাজ করার জন্য আইল্যান্ডটি এখন বারের ঠিক নিচে রাখা হয়েছে — ক্যামেরা কাটআউটের ওপর স্ট্যাটাস বারের উপরে ভাসাতে Accessibility Service চালু করুন।</string>
+    <string name="a11y_banner_paused_title">আপডেটের পর Accessibility বন্ধ হয়ে গেছে</string>
+    <string name="a11y_banner_paused_desc">Android/MIUI আপডেটের পর Dynamic Island-এর Accessibility সার্ভিস থামিয়ে দিয়েছে। সেটিংসে গিয়ে একবার OFF করে আবার ON করলেই আইল্যান্ডটি আবার স্ট্যাটাস বারের উপরে চলে আসবে।</string>
+    <string name="a11y_banner_cta">Accessibility সেটিংস খুলুন</string>
 </resources>
