@@ -136,13 +136,11 @@ private fun DynamicIslandRoot(
     val updateManager = remember(baseContext) { getAppUpdateManager(baseContext) }
     val updateState by updateManager.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) {
-        updateManager.checkForUpdates(silent = true)
-    }
-
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mainViewModel.refreshStatus()
         updateManager.onResumeCheckInstallPermission()
+        // Automatically check GitHub Releases every time user enters the app and pop open Update Modal immediately!
+        updateManager.checkForUpdatesOnAppOpen()
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -156,12 +154,27 @@ private fun DynamicIslandRoot(
 
     var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
     var showWizardOverlay by rememberSaveable { mutableStateOf(false) }
+    var manualWizardRequested by rememberSaveable { mutableStateOf(false) }
     var wizardDismissedOnce by rememberSaveable { mutableStateOf(false) }
     var settingsSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=Crest Settings, 1=History & Icon Blacklist
 
-    // Auto-launch 5-page Crest Setup Wizard on very first launch before setup completed
-    LaunchedEffect(uiState.settings.hubSetupCompleted, wizardDismissedOnce) {
-        if (!uiState.settings.hubSetupCompleted && !wizardDismissedOnce) {
+    // Only auto-open the 5-page First-Run Setup Wizard on a brand-new fresh install AFTER settings
+    // finish loading from disk AND only when setup hasn't been completed and core permissions aren't granted yet!
+    // Never re-open the Setup Wizard after an app update!
+    val alreadyConfigured = uiState.settings.hubSetupCompleted ||
+        uiState.settings.onboardingCompleted ||
+        mainViewModel.isSetupCompletedSync() ||
+        health.minimumReady
+
+    LaunchedEffect(uiState.isSettingsLoaded, alreadyConfigured, wizardDismissedOnce, manualWizardRequested) {
+        if (manualWizardRequested) {
+            showWizardOverlay = true
+        } else if (alreadyConfigured) {
+            showWizardOverlay = false
+            if (uiState.isSettingsLoaded && (!uiState.settings.hubSetupCompleted || !uiState.settings.onboardingCompleted)) {
+                mainViewModel.markOnboardingCompleted()
+            }
+        } else if (uiState.isSettingsLoaded && !wizardDismissedOnce) {
             showWizardOverlay = true
         }
     }
@@ -299,6 +312,7 @@ private fun DynamicIslandRoot(
                     onRefreshPermissions = { mainViewModel.refreshStatus() },
                     onFinish = {
                         wizardDismissedOnce = true
+                        manualWizardRequested = false
                         showWizardOverlay = false
                         mainViewModel.markOnboardingCompleted()
                         currentTab = AppTab.HOME
@@ -363,7 +377,10 @@ private fun DynamicIslandRoot(
                                 uiState = uiState,
                                 health = health,
                                 viewModel = mainViewModel,
-                                onOpenSetupWizard = { showWizardOverlay = true }
+                                onOpenSetupWizard = {
+                                    manualWizardRequested = true
+                                    showWizardOverlay = true
+                                }
                             )
 
                             AppTab.HUB -> ExpandedToolHubPanel(
@@ -431,7 +448,10 @@ private fun DynamicIslandRoot(
                                             hub = mainViewModel.toolHubManager,
                                             settings = uiState.settings,
                                             crashLogs = crashLogs,
-                                            onRunSetupAgain = { showWizardOverlay = true },
+                                            onRunSetupAgain = {
+                                                manualWizardRequested = true
+                                                showWizardOverlay = true
+                                            },
                                             onOpenLegacyCustomize = { currentTab = AppTab.CUSTOMIZE },
                                             onExportJsonCopy = {
                                                 scope.launch {

@@ -58,6 +58,11 @@ class IslandStateCoordinator @Inject constructor(
 
     init {
         scope.launch {
+            settingsRepository.isLoadedFlow.collectLatest { loaded ->
+                _uiState.update { it.copy(isSettingsLoaded = loaded) }
+            }
+        }
+        scope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 _uiState.update { state ->
                     state.copy(
@@ -229,29 +234,30 @@ class IslandStateCoordinator @Inject constructor(
         val settings = state.settings
         when (state.presentationMode) {
             IslandPresentationMode.IDLE -> {
-                if (settings.openGestureMode == IslandOpenBehavior.TAP || state.notifications.isEmpty()) {
-                    // Open the Tool-Hub directly (Overview / last active tool) so tapping the Dynamic Island
-                    // immediately reveals all tools and options.
-                    val targetTool = when {
-                        state.activeHubTool in settings.enabledToolsOrder -> state.activeHubTool
-                        HubToolId.OVERVIEW in settings.enabledToolsOrder -> HubToolId.OVERVIEW
-                        else -> settings.enabledToolsOrder.firstOrNull() ?: HubToolId.OVERVIEW
-                    }
-                    _uiState.update {
-                        it.copy(
-                            presentationMode = IslandPresentationMode.EXPANDED_HUB,
-                            activeHubTool = targetTool,
-                            hubOpenInSettings = false
-                        )
-                    }
-                } else {
-                    _uiState.update { it.copy(presentationMode = IslandPresentationMode.NOTIFICATION_CENTER) }
+                // Single-tap on the idle Dynamic Island ALWAYS opens the Tool-Hub directly
+                // so all tools are immediately accessible on every tap.
+                val targetTool = when {
+                    state.activeHubTool in settings.enabledToolsOrder -> state.activeHubTool
+                    HubToolId.OVERVIEW in settings.enabledToolsOrder -> HubToolId.OVERVIEW
+                    else -> settings.enabledToolsOrder.firstOrNull() ?: HubToolId.OVERVIEW
+                }
+                _uiState.update {
+                    it.copy(
+                        presentationMode = IslandPresentationMode.EXPANDED_HUB,
+                        activeHubTool = targetTool,
+                        hubOpenInSettings = false
+                    )
                 }
             }
             IslandPresentationMode.COMPACT_ACTIVITY -> {
                 val primary = state.primaryActivity
-                // If user configured Opens: Tool Hub, or if Voice Recorder / File Batch is running,
-                // jump directly into the Expanded Tool-Hub; otherwise open interactive EXPANDED_ACTIVITY.
+                // Keep incoming/ongoing phone calls opening the call answer/hangup card immediately;
+                // for all other states (charging, music, timers, system events), open the full Tool-Hub
+                // whenever opensOn == HUB (default) or for recorder/converter activities!
+                if (primary is LiveActivityItem.CallActivity) {
+                    _uiState.update { it.copy(presentationMode = IslandPresentationMode.EXPANDED_ACTIVITY) }
+                    return
+                }
                 val hubOverrideTool = when (primary) {
                     is LiveActivityItem.ExternalLiveActivity -> when (primary.id) {
                         "recorder_active" -> HubToolId.RECORDER
@@ -261,9 +267,13 @@ class IslandStateCoordinator @Inject constructor(
                     else -> null
                 }
                 if (hubOverrideTool != null || settings.opensOn == IslandOpenDestination.HUB) {
+                    val relatedTool = if (settings.tapPartOpensTool) {
+                        relatedToolForActivity(primary)?.takeIf { it in settings.enabledToolsOrder }
+                    } else null
                     val chosenTool = hubOverrideTool
-                        ?: relatedToolForActivity(primary)?.takeIf { it in settings.enabledToolsOrder }
+                        ?: relatedTool
                         ?: state.activeHubTool.takeIf { it in settings.enabledToolsOrder }
+                        ?: HubToolId.OVERVIEW.takeIf { it in settings.enabledToolsOrder }
                         ?: settings.enabledToolsOrder.firstOrNull()
                         ?: HubToolId.OVERVIEW
                     _uiState.update {

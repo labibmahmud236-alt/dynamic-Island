@@ -114,13 +114,13 @@ class IslandForegroundService : LifecycleService() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_START -> {
+                overlayWindowHost.ensureHealthy(this)
+            }
             ACTION_REFRESH -> {
                 monitorsManager.refreshPermissionsDependentMonitors()
-                if (!overlayWindowHost.isAttached()) {
-                    attachFallbackOverlayIfNeeded()
-                } else {
-                    overlayWindowHost.refreshCutout()
-                }
+                overlayWindowHost.ensureHealthy(this)
+                overlayWindowHost.refreshCutout()
             }
         }
         return START_STICKY

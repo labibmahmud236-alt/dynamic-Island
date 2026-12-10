@@ -29,7 +29,7 @@
 Unlike simple notch-decoration apps, **Dynamic Island — Crest Tool-Hub** wraps your front camera cutout into a genuinely interactive floating workspace that stays accessible over any app:
 
 - **One-Tap Floating Tool-Hub (34 Tools)** — Tap the Dynamic Island anytime to open Overview controls, Music Streamer, Universal File Converter, 4K Video Downloader, Ask AI, Clipboard, Notes, Calculator, Code Runner, Weather, Calendar, Capture, and more.
-- **Built-In Auto-Updater** — Automatically checks GitHub Releases on launch and downloads updates directly inside the app with 10x parallel Range acceleration and one-tap APK install.
+- **Smart Delta In-App Auto-Updater** — Automatically detects new GitHub Releases the moment you open the app, reuses ~85+ MB of unchanged local modules on-device to download **only the ~6–9 MB changed delta**, and upgrades in-place while preserving 100% of your permissions and settings (never repeating setup).
 - **24 App & Floating Hub UI Themes (incl. Adjustable Frosted Glass) + 272 Dock Combos** — Transform both the main app and the Floating Dynamic Island Expanded Hub with **10 Designer UI Kits** (*Crest Slate*, *Frosted Glass* with live **`0.6`–`0.9` Glossiness timeline scrubber & Android 12+ hardware background blur**, *Blush Clay*, *Nordic Slate*, *Liquid Glass*, *Sage Dune*, *Coral OS*, *Solar Neo*, *Olive Kit*, *Calm Forest*) + **14 Developer Palettes**, **17 animated bottom dock bar designs**, **16 designer icon packs**, **9 Dynamic Island border themes**, and pixel-exact camera cutout positioning.
 - **Privacy First** — Zero default telemetry, local encrypted Keystore storage for API keys & Vault entries, and full on-device file conversion with Bangla Unicode support.
 
@@ -374,8 +374,8 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 1. Go to **[GitHub Releases](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)**.
 2. Download the matching signed APK for your device:
-   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.10-arm64-v8a.apk`
-   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.10-armeabi-v7a.apk`
+   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.11-arm64-v8a.apk`
+   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.11-armeabi-v7a.apk`
 3. Install the APK, open **Dynamic Island**, and complete the quick **Guided Setup Wizard** (grant **Display Over Other Apps**, **Accessibility Service** for top-cutout touch & overlay coverage, and **Notification Access**).
 4. Once installed, future updates arrive automatically inside **Home → App Updates**!
 

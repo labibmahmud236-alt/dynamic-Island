@@ -152,7 +152,7 @@ data class IslandSettings(
     val closedIslandStyle: ClosedIslandStyle = ClosedIslandStyle.CAPSULE,
     val islandScreenEdge: IslandScreenEdge = IslandScreenEdge.TOP,
     val openGestureMode: IslandOpenBehavior = IslandOpenBehavior.TAP,
-    val opensOn: IslandOpenDestination = IslandOpenDestination.LIVE_ACTIVITY,
+    val opensOn: IslandOpenDestination = IslandOpenDestination.HUB,
     val closeDelay: DelaySpeed = DelaySpeed.NORMAL,
     val tapPartOpensTool: Boolean = true,
     val liveNoticesEnabled: Boolean = true,
@@ -212,5 +212,5 @@ data class IslandSettings(
     val hubPureBlack: Boolean = false,
     val hubGlassGlossiness: Float = 0.75f,
     val localCalendarEvents: List<CustomCalendarEventUi> = emptyList(),
-    val settingsRevision: Int = 3
+    val settingsRevision: Int = 4
 )

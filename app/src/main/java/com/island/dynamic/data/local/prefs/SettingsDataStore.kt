@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.island.dynamic.domain.model.HubToolId
+import com.island.dynamic.domain.model.IslandOpenBehavior
+import com.island.dynamic.domain.model.IslandOpenDestination
 import com.island.dynamic.domain.model.IslandSettings
 import com.island.dynamic.domain.model.StatusBarBgMode
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -18,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -52,8 +55,33 @@ class SettingsDataStore @Inject constructor(
     private var loadedFromDisk = false
     private var pendingPersistJob: Job? = null
 
-    private val _settingsFlow = MutableStateFlow(IslandSettings())
+    private val bootFlagsPrefs by lazy {
+        context.getSharedPreferences("island_boot_flags", Context.MODE_PRIVATE)
+    }
+
+    private val _settingsFlow = MutableStateFlow(
+        IslandSettings(
+            hubSetupCompleted = runCatching {
+                context.getSharedPreferences("island_boot_flags", Context.MODE_PRIVATE)
+                    .getBoolean("setup_completed", false)
+            }.getOrDefault(false),
+            onboardingCompleted = runCatching {
+                context.getSharedPreferences("island_boot_flags", Context.MODE_PRIVATE)
+                    .getBoolean("setup_completed", false)
+            }.getOrDefault(false)
+        )
+    )
     val settingsFlow: Flow<IslandSettings> = _settingsFlow.asStateFlow()
+
+    private val _isLoadedFlow = MutableStateFlow(false)
+    val isLoadedFlow: StateFlow<Boolean> = _isLoadedFlow.asStateFlow()
+
+    fun isSetupCompletedSync(): Boolean =
+        runCatching { bootFlagsPrefs.getBoolean("setup_completed", false) }.getOrDefault(false)
+
+    fun markSetupCompletedSync() {
+        runCatching { bootFlagsPrefs.edit().putBoolean("setup_completed", true).apply() }
+    }
 
     init {
         ioScope.launch {
@@ -62,50 +90,78 @@ class SettingsDataStore @Inject constructor(
     }
 
     private suspend fun ensureLoaded() {
-        if (loadedFromDisk) return
+        if (loadedFromDisk) {
+            _isLoadedFlow.value = true
+            return
+        }
         initMutex.withLock {
-            if (loadedFromDisk) return
-            val prefs = context.islandPreferencesDataStore.data.first()
-            val raw = prefs[Keys.SETTINGS_JSON]
-            val downloaderAddedFlag = prefs[Keys.DOWNLOADER_TOOL_AUTO_ADDED] == true
-            val musicAddedFlag = prefs[Keys.MUSIC_STREAMER_TOOL_AUTO_ADDED] == true
-            val (migratedBase, changed) = if (raw.isNullOrBlank()) {
-                IslandSettings() to false
-            } else {
-                val sanitized = sanitizeLegacyEnums(raw)
-                val decoded = runCatching { json.decodeFromString<IslandSettings>(sanitized) }
-                    .getOrDefault(IslandSettings())
-                val (m, c) = migrateLegacySettingsIfNeeded(sanitized, decoded)
-                m to (c || sanitized != raw)
+            if (loadedFromDisk) {
+                _isLoadedFlow.value = true
+                return
             }
-            val needsDownloaderAutoAdd = !downloaderAddedFlag && HubToolId.VIDEO_DOWNLOADER !in migratedBase.enabledToolsOrder
-            val needsMusicAutoAdd = !musicAddedFlag && HubToolId.MUSIC_STREAMER !in migratedBase.enabledToolsOrder
-            val finalMigrated = if (needsDownloaderAutoAdd || needsMusicAutoAdd) {
-                val currentList = migratedBase.enabledToolsOrder.toMutableList()
-                if (needsMusicAutoAdd) {
-                    val npIdx = currentList.indexOf(HubToolId.NOW_PLAYING)
-                    if (npIdx >= 0) currentList.add(npIdx + 1, HubToolId.MUSIC_STREAMER)
-                    else currentList.add(HubToolId.MUSIC_STREAMER)
+            try {
+                val prefs = context.islandPreferencesDataStore.data.first()
+                val raw = prefs[Keys.SETTINGS_JSON]
+                val downloaderAddedFlag = prefs[Keys.DOWNLOADER_TOOL_AUTO_ADDED] == true
+                val musicAddedFlag = prefs[Keys.MUSIC_STREAMER_TOOL_AUTO_ADDED] == true
+                val hadExistingSettingsOnDisk = !raw.isNullOrBlank()
+                val (migratedBase, changed) = if (!hadExistingSettingsOnDisk) {
+                    val syncDone = isSetupCompletedSync()
+                    IslandSettings(
+                        hubSetupCompleted = syncDone,
+                        onboardingCompleted = syncDone
+                    ) to false
+                } else {
+                    val sanitized = sanitizeLegacyEnums(raw!!)
+                    val decoded = runCatching { json.decodeFromString<IslandSettings>(sanitized) }
+                        .getOrDefault(
+                            // If schema decode ever hits an unexpected token on upgrade, never force-replay first-run wizard!
+                            IslandSettings(hubSetupCompleted = true, onboardingCompleted = true)
+                        )
+                    val (m, c) = migrateLegacySettingsIfNeeded(sanitized, decoded)
+                    m to (c || sanitized != raw)
                 }
-                if (needsDownloaderAutoAdd) {
-                    val filesIdx = currentList.indexOf(HubToolId.FILES_CONVERTER)
-                    if (filesIdx >= 0) currentList.add(filesIdx + 1, HubToolId.VIDEO_DOWNLOADER)
-                    else currentList.add(HubToolId.VIDEO_DOWNLOADER)
+                val syncSetupDone = isSetupCompletedSync() || migratedBase.hubSetupCompleted || migratedBase.onboardingCompleted
+                if (syncSetupDone) {
+                    markSetupCompletedSync()
                 }
-                migratedBase.copy(enabledToolsOrder = currentList.distinct())
-            } else {
-                migratedBase
-            }
-            _settingsFlow.value = finalMigrated
-            loadedFromDisk = true
-            if (changed || needsDownloaderAutoAdd || needsMusicAutoAdd || !downloaderAddedFlag || !musicAddedFlag) {
-                runCatching {
-                    persistNow(finalMigrated)
-                    context.islandPreferencesDataStore.edit {
-                        it[Keys.DOWNLOADER_TOOL_AUTO_ADDED] = true
-                        it[Keys.MUSIC_STREAMER_TOOL_AUTO_ADDED] = true
+                val withSetupPreserved = if (syncSetupDone && (!migratedBase.hubSetupCompleted || !migratedBase.onboardingCompleted)) {
+                    migratedBase.copy(hubSetupCompleted = true, onboardingCompleted = true)
+                } else {
+                    migratedBase
+                }
+                val needsDownloaderAutoAdd = !downloaderAddedFlag && HubToolId.VIDEO_DOWNLOADER !in withSetupPreserved.enabledToolsOrder
+                val needsMusicAutoAdd = !musicAddedFlag && HubToolId.MUSIC_STREAMER !in withSetupPreserved.enabledToolsOrder
+                val finalMigrated = if (needsDownloaderAutoAdd || needsMusicAutoAdd) {
+                    val currentList = withSetupPreserved.enabledToolsOrder.toMutableList()
+                    if (needsMusicAutoAdd) {
+                        val npIdx = currentList.indexOf(HubToolId.NOW_PLAYING)
+                        if (npIdx >= 0) currentList.add(npIdx + 1, HubToolId.MUSIC_STREAMER)
+                        else currentList.add(HubToolId.MUSIC_STREAMER)
+                    }
+                    if (needsDownloaderAutoAdd) {
+                        val filesIdx = currentList.indexOf(HubToolId.FILES_CONVERTER)
+                        if (filesIdx >= 0) currentList.add(filesIdx + 1, HubToolId.VIDEO_DOWNLOADER)
+                        else currentList.add(HubToolId.VIDEO_DOWNLOADER)
+                    }
+                    withSetupPreserved.copy(enabledToolsOrder = currentList.distinct())
+                } else {
+                    withSetupPreserved
+                }
+                _settingsFlow.value = finalMigrated
+                loadedFromDisk = true
+                if (changed || withSetupPreserved != migratedBase || needsDownloaderAutoAdd || needsMusicAutoAdd || !downloaderAddedFlag || !musicAddedFlag) {
+                    runCatching {
+                        persistNow(finalMigrated)
+                        context.islandPreferencesDataStore.edit {
+                            it[Keys.DOWNLOADER_TOOL_AUTO_ADDED] = true
+                            it[Keys.MUSIC_STREAMER_TOOL_AUTO_ADDED] = true
+                        }
                     }
                 }
+            } finally {
+                loadedFromDisk = true
+                _isLoadedFlow.value = true
             }
         }
     }
@@ -119,7 +175,13 @@ class SettingsDataStore @Inject constructor(
 
     suspend fun updateSettings(transform: (IslandSettings) -> IslandSettings) {
         ensureLoaded()
-        _settingsFlow.update(transform)
+        _settingsFlow.update { cur ->
+            val next = transform(cur)
+            if (next.hubSetupCompleted || next.onboardingCompleted) {
+                markSetupCompletedSync()
+            }
+            next
+        }
         // Debounce DataStore disk writes so rapid slider drags stay 60fps in memory without eMMC I/O stutter
         pendingPersistJob?.cancel()
         pendingPersistJob = ioScope.launch {
@@ -180,7 +242,7 @@ class SettingsDataStore @Inject constructor(
     }
 
     companion object {
-        const val CURRENT_SETTINGS_REVISION = 3
+        const val CURRENT_SETTINGS_REVISION = 4
 
         /**
          * Safely upgrades removed enum token NOTICES_CALENDAR into separate CALENDAR & NOTICES tabs
@@ -197,9 +259,16 @@ class SettingsDataStore @Inject constructor(
             val toolsDedupChanged = sanitizedTools.size != decoded.enabledToolsOrder.size
             val base = if (toolsDedupChanged) decoded.copy(enabledToolsOrder = sanitizedTools) else decoded
             val hasRevisionKey = rawJson.contains("\"settingsRevision\"")
-            return if (!hasRevisionKey || base.settingsRevision < CURRENT_SETTINGS_REVISION) {
+            val oldRev = if (!hasRevisionKey) 0 else base.settingsRevision
+            return if (oldRev < CURRENT_SETTINGS_REVISION) {
+                val upgradedStatusBar = if (oldRev < 3) StatusBarBgMode.AUTO else base.statusBarBgMode
+                // Revision 4 ensures single-tap on Dynamic Island reliably opens the Tool-Hub even during charging/media
+                val upgradedOpensOn = IslandOpenDestination.HUB
+                val upgradedGesture = IslandOpenBehavior.TAP
                 base.copy(
-                    statusBarBgMode = StatusBarBgMode.AUTO,
+                    statusBarBgMode = upgradedStatusBar,
+                    opensOn = upgradedOpensOn,
+                    openGestureMode = upgradedGesture,
                     settingsRevision = CURRENT_SETTINGS_REVISION
                 ) to true
             } else {

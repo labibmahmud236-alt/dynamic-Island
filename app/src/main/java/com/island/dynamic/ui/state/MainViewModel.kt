@@ -127,9 +127,17 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun isSetupCompletedSync(): Boolean = settingsRepository.isSetupCompletedSync()
+
     fun markOnboardingCompleted() {
+        settingsRepository.markSetupCompletedSync()
         viewModelScope.launch {
-            settingsRepository.update { it.copy(onboardingCompleted = true) }
+            settingsRepository.update {
+                it.copy(
+                    onboardingCompleted = true,
+                    hubSetupCompleted = true
+                )
+            }
             if (IslandForegroundService.hasRequiredOverlayOrA11y(context)) {
                 IslandForegroundService.start(context)
             }

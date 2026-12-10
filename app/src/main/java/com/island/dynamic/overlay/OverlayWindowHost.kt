@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -32,10 +35,12 @@ import com.island.dynamic.MainActivity
 import com.island.dynamic.core.logging.CrashLogger
 import com.island.dynamic.core.util.LocaleHelper
 import com.island.dynamic.data.repository.IslandStateCoordinator
+import com.island.dynamic.domain.model.DoubleTapAction
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandScreenEdge
 import com.island.dynamic.domain.model.IslandUiState
 import com.island.dynamic.domain.model.LandscapeBehavior
+import com.island.dynamic.system.accessibility.IslandAccessibilityService
 import com.island.dynamic.system.cutout.CutoutDetector
 import com.island.dynamic.tools.hub.ToolHubManager
 import com.island.dynamic.ui.hub.LocalCrestPalette
@@ -72,8 +77,10 @@ class OverlayWindowHost @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var windowManager: WindowManager? = null
+    private var hostContextRef: Context? = null
     private var ownerToken: Any? = null
     private var currentWindowType: Int = -1
+    private var crossWindowBlurSupported: Boolean = true
 
     private var statusBarLifecycle: OverlayLifecycleOwner? = null
     private var islandLifecycle: OverlayLifecycleOwner? = null
@@ -127,15 +134,19 @@ class OverlayWindowHost @Inject constructor(
     )
 
     fun attach(hostContext: Context, windowType: Int, owner: Any) {
-        if (ownerToken === owner && currentWindowType == windowType && islandRootContainer != null) {
+        val existingHealthy = islandRootContainer?.isAttachedToWindow == true &&
+            islandRootContainer?.windowToken != null
+        if (ownerToken === owner && currentWindowType == windowType && existingHealthy) {
             refreshCutout()
             return
         }
 
         // Accessibility overlay always takes precedence over fallback application overlay
+        // (only while the Accessibility overlay view is genuinely attached and healthy!)
         if (currentWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY &&
             windowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY &&
-            islandRootContainer != null
+            existingHealthy &&
+            IslandAccessibilityService.activeInstance != null
         ) {
             return
         }
@@ -150,6 +161,7 @@ class OverlayWindowHost @Inject constructor(
 
         val wm = hostContext.getSystemService(WindowManager::class.java) ?: return
         windowManager = wm
+        hostContextRef = hostContext
         ownerToken = owner
         currentWindowType = windowType
 
@@ -178,7 +190,40 @@ class OverlayWindowHost @Inject constructor(
         coordinator.updateCutoutGeometry(cutoutDetector.detectCurrentGeometry())
     }
 
-    fun isAttached(): Boolean = islandRootContainer != null
+    fun isAttached(): Boolean =
+        islandRootContainer?.isAttachedToWindow == true && islandRootContainer?.windowToken != null
+
+    /**
+     * Self-healing watchdog: upgrades to TYPE_ACCESSIBILITY_OVERLAY whenever AccessibilityService
+     * is live (ensuring reliable top camera-cutout touch delivery on Xiaomi/HyperOS/Android 12+),
+     * and recovers automatically if SystemUI ever detached the overlay view.
+     */
+    fun ensureHealthy(fallbackContext: Context? = null) {
+        if (!coordinator.uiState.value.settings.serviceEnabled) return
+        val a11y = IslandAccessibilityService.activeInstance
+        if (a11y != null) {
+            if (currentWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY || !isAttached()) {
+                attach(
+                    hostContext = a11y,
+                    windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    owner = a11y
+                )
+            }
+            return
+        }
+        if (!isAttached()) {
+            val ctx = fallbackContext ?: hostContextRef ?: appContext
+            if (Settings.canDrawOverlays(ctx)) {
+                val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+                attach(hostContext = ctx, windowType = type, owner = ownerToken ?: ctx)
+            }
+        }
+    }
 
     private fun detachInternal() {
         stateCollectorJob?.cancel()
@@ -204,6 +249,7 @@ class OverlayWindowHost @Inject constructor(
         statusBarParams = null
         islandParams = null
         windowManager = null
+        hostContextRef = null
         ownerToken = null
         currentWindowType = -1
         lastAppliedSignature = ""
@@ -359,9 +405,11 @@ class OverlayWindowHost @Inject constructor(
 
         val container = IslandHostRootContainer(
             context = hostContext,
+            coordinator = coordinator,
+            callbacks = callbacks,
             onOutsideTouch = {
                 // Ignore synthetic ACTION_OUTSIDE emitted immediately during expand flag/focus transition
-                if (android.os.SystemClock.elapsedRealtime() - lastExpandedAtMs < 400L) {
+                if (SystemClock.elapsedRealtime() - lastExpandedAtMs < 400L) {
                     return@IslandHostRootContainer
                 }
                 val st = coordinator.uiState.value
@@ -387,10 +435,22 @@ class OverlayWindowHost @Inject constructor(
             )
         }
 
-        lastAppliedSignature = "${params.width}_${params.height}_${params.x}_${params.y}_${params.flags}_${params.gravity}"
+        val initialBlur = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.blurBehindRadius else 0
+        lastAppliedSignature = "${params.width}_${params.height}_${params.x}_${params.y}_${params.flags}_${params.gravity}_$initialBlur"
         islandRootContainer = container
-        runCatching { wm.addView(container, params) }
-            .onFailure { crashLogger.logError("OverlayHost", "Failed to add island window", it) }
+        runCatching { wm.addView(container, params) }.onFailure { err ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+            ) {
+                crossWindowBlurSupported = false
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                params.blurBehindRadius = 0
+                runCatching { wm.addView(container, params) }
+                    .onFailure { crashLogger.logError("OverlayHost", "Failed to add island window", it) }
+            } else {
+                crashLogger.logError("OverlayHost", "Failed to add island window", err)
+            }
+        }
     }
 
     private fun syncWindowLayoutParams(state: IslandUiState) {
@@ -477,8 +537,31 @@ class OverlayWindowHost @Inject constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             curParams.blurBehindRadius = target.blurBehindRadius
         }
-        lastAppliedSignature = sig
         runCatching { wm.updateViewLayout(container, curParams) }
+            .onSuccess {
+                lastAppliedSignature = sig
+            }
+            .onFailure { err ->
+                // Some OEM ROMs (MIUI/HyperOS) reject FLAG_BLUR_BEHIND on overlay windows during updateViewLayout;
+                // strip FLAG_BLUR_BEHIND and retry immediately so the Expanded Hub ALWAYS resizes and opens!
+                val hadBlurFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (curParams.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+                if (hadBlurFlag) {
+                    crossWindowBlurSupported = false
+                    curParams.flags = curParams.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        curParams.blurBehindRadius = 0
+                    }
+                    runCatching { wm.updateViewLayout(container, curParams) }
+                        .onSuccess {
+                            lastAppliedSignature = "${curParams.width}_${curParams.height}_${curParams.x}_${curParams.y}_${curParams.flags}_${curParams.gravity}_0"
+                            return
+                        }
+                }
+                crashLogger.logInfo("OverlayHost", "updateViewLayout failed (${err.message}); scheduling self-heal")
+                lastAppliedSignature = ""
+                scope.launch { ensureHealthy() }
+            }
     }
 
     private fun buildIslandLayoutParams(
@@ -574,9 +657,14 @@ class OverlayWindowHost @Inject constructor(
             flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
         }
 
+        val systemBlurEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { windowManager?.isCrossWindowBlurEnabled == true }.getOrDefault(false)
+        } else false
         val useRealGlassBlur = state.presentationMode == IslandPresentationMode.EXPANDED_HUB &&
             state.settings.hubColorPreset.isGlassTheme &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            crossWindowBlurSupported &&
+            systemBlurEnabled
         if (useRealGlassBlur) {
             flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         }
@@ -625,16 +713,169 @@ class OverlayWindowHost @Inject constructor(
         val fourth: D
     )
 
+    /**
+     * Native WindowManager root view with direct hardware MotionEvent gesture recognition for
+     * collapsed island states (`IDLE` and `COMPACT_ACTIVITY`).
+     *
+     * Handling collapsed taps/swipes/long-presses directly on the native Android View guarantees
+     * 100% reliability around the top camera cutout without ever depending on Compose pointerInput
+     * coroutine state across lock/unlock, status-bar touch cancellations, or recompositions.
+     */
     private class IslandHostRootContainer(
         context: Context,
+        private val coordinator: IslandStateCoordinator,
+        private val callbacks: IslandCallbacks,
         private val onOutsideTouch: () -> Unit
     ) : FrameLayout(context) {
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        private val tapSlopPx = 26f * density
+        private val swipeDownPx = 32f * density
+        private val swipeHorizPx = 34f * density
+        private val longPressTimeoutMs = 450L
+        private val doubleTapWindowMs = 175L
+
+        private var downX = 0f
+        private var downY = 0f
+        private var maxDist = 0f
+        private var trackingDown = false
+        private var longPressFired = false
+        private var pendingSingleTap: Runnable? = null
+
+        private val longPressRunnable = Runnable {
+            if (!trackingDown || longPressFired || maxDist > tapSlopPx) return@Runnable
+            val st = coordinator.uiState.value
+            val mode = st.presentationMode
+            if (mode == IslandPresentationMode.IDLE || mode == IslandPresentationMode.COMPACT_ACTIVITY) {
+                longPressFired = true
+                pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                pendingSingleTap = null
+                triggerHaptic(context, st.settings, heavy = true)
+                callbacks.onLongPress()
+            }
+        }
+
         override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-            if (ev?.action == MotionEvent.ACTION_OUTSIDE) {
+            if (ev == null) return false
+            if (ev.action == MotionEvent.ACTION_OUTSIDE) {
                 onOutsideTouch()
                 return true
             }
-            return super.dispatchTouchEvent(ev)
+
+            val st = coordinator.uiState.value
+            val mode = st.presentationMode
+            val isCollapsed = mode == IslandPresentationMode.IDLE ||
+                mode == IslandPresentationMode.COMPACT_ACTIVITY
+
+            if (!isCollapsed) {
+                cancelTracking()
+                return super.dispatchTouchEvent(ev)
+            }
+
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    downX = ev.x
+                    downY = ev.y
+                    maxDist = 0f
+                    trackingDown = true
+                    longPressFired = false
+                    mainHandler.postDelayed(longPressRunnable, longPressTimeoutMs)
+                    return true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (!trackingDown) return true
+                    val d = kotlin.math.hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble()).toFloat()
+                    if (d > maxDist) maxDist = d
+                    if (maxDist > tapSlopPx) {
+                        mainHandler.removeCallbacks(longPressRunnable)
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!trackingDown) return true
+                    trackingDown = false
+                    if (longPressFired) {
+                        longPressFired = false
+                        return true
+                    }
+
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+                    val absDx = kotlin.math.abs(dx)
+                    val absDy = kotlin.math.abs(dy)
+                    val settings = st.settings
+
+                    when {
+                        dy > swipeDownPx && dy > absDx * 1.12f -> {
+                            pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                            pendingSingleTap = null
+                            triggerHaptic(context, settings)
+                            callbacks.onSwipeDown()
+                        }
+                        absDx > swipeHorizPx && absDx > absDy * 1.12f -> {
+                            pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                            pendingSingleTap = null
+                            triggerHaptic(context, settings)
+                            callbacks.onSwipeHorizontal(dx > 0f)
+                        }
+                        else -> {
+                            // If a secondary live-activity bubble is displayed on the right edge, tapping it cycles activities
+                            if (mode == IslandPresentationMode.COMPACT_ACTIVITY &&
+                                st.secondaryActivity != null &&
+                                width > 0 &&
+                                ev.x >= width - (44f * density)
+                            ) {
+                                pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                                pendingSingleTap = null
+                                triggerHaptic(context, settings)
+                                callbacks.onSwipeHorizontal(true)
+                                return true
+                            }
+
+                            val existingTap = pendingSingleTap
+                            if (existingTap != null) {
+                                mainHandler.removeCallbacks(existingTap)
+                                pendingSingleTap = null
+                                triggerHaptic(context, settings)
+                                callbacks.onDoubleTap()
+                            } else if (settings.doubleTapAction == DoubleTapAction.NONE) {
+                                triggerHaptic(context, settings)
+                                callbacks.onTap()
+                            } else {
+                                val tapTask = Runnable {
+                                    pendingSingleTap = null
+                                    triggerHaptic(context, coordinator.uiState.value.settings)
+                                    callbacks.onTap()
+                                }
+                                pendingSingleTap = tapTask
+                                mainHandler.postDelayed(tapTask, doubleTapWindowMs)
+                            }
+                        }
+                    }
+                    return true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    trackingDown = false
+                    longPressFired = false
+                    return true
+                }
+            }
+            return true
+        }
+
+        private fun cancelTracking() {
+            mainHandler.removeCallbacks(longPressRunnable)
+            pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+            pendingSingleTap = null
+            trackingDown = false
+            longPressFired = false
         }
     }
 }

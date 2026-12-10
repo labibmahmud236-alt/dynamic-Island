@@ -177,6 +177,29 @@ fun AppUpdateModal(
                 }
             }
 
+            // Smart Delta & Zero-Reset Preservation Notice
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(palette.toggleGreen.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = palette.toggleGreen, modifier = Modifier.size(15.dp))
+                Text(
+                    text = if (state.isSmartDeltaMode && state.reusedLocalBytes > 0L) {
+                        "Smart Delta Patch: Only ${formatByteCount(state.totalBytes)} downloaded (${formatByteCount(state.reusedLocalBytes)} reused locally) • All settings & permissions preserved"
+                    } else {
+                        "Smart In-Place Update • Downloads only changed delta modules when available & keeps all settings/permissions intact"
+                    },
+                    color = palette.textPrimary,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp
+                )
+            }
+
             // Download Progress Bar
             if (state.isDownloading) {
                 Column(
@@ -192,12 +215,13 @@ fun AppUpdateModal(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val modePrefix = if (state.isSmartDeltaMode) "Delta Patch" else "Downloading"
                         val turboTag = if (state.activeConnections > 1) " (${state.activeConnections}x Fast)" else ""
                         Text(
                             text = if (state.downloadProgress >= 0f) {
-                                "Downloading$turboTag ${(state.downloadProgress * 100f).toInt()}%"
+                                "$modePrefix$turboTag ${(state.downloadProgress * 100f).toInt()}%"
                             } else {
-                                "Downloading update$turboTag..."
+                                "$modePrefix$turboTag..."
                             },
                             color = palette.textPrimary,
                             fontSize = 11.5.sp,

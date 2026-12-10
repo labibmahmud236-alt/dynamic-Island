@@ -281,9 +281,16 @@ fun DynamicIslandSurface(
     val latestSettings by rememberUpdatedState(settings)
     val latestMode by rememberUpdatedState(mode)
 
-    val isGestureActiveMode = mode == IslandPresentationMode.IDLE ||
-        mode == IslandPresentationMode.COMPACT_ACTIVITY ||
+    // Real floating overlay window handles IDLE & COMPACT_ACTIVITY natively inside IslandHostRootContainer
+    // via raw Android MotionEvents so Compose recomposition / status-bar cancellations can NEVER block taps.
+    // Keep Compose pointerInput active for in-app LivePreviewBanner sandbox and BANNER mode.
+    val isGestureActiveMode = if (isPreviewMode) {
+        mode == IslandPresentationMode.IDLE ||
+            mode == IslandPresentationMode.COMPACT_ACTIVITY ||
+            mode == IslandPresentationMode.BANNER
+    } else {
         mode == IslandPresentationMode.BANNER
+    }
 
     // Unified single-pass gesture handler (zero drag/tap conflict, forgiving top-bezel thumb slop,
     // instant single-tap when double-tap is disabled, clean 185ms double-tap disambiguation otherwise).
@@ -2287,7 +2294,7 @@ private fun systemEventIcon(type: SystemEventType): ImageVector = when (type) {
     SystemEventType.ALARM -> Icons.Rounded.Alarm
 }
 
-private fun triggerHaptic(context: Context, settings: IslandSettings, heavy: Boolean = false) {
+internal fun triggerHaptic(context: Context, settings: IslandSettings, heavy: Boolean = false) {
     if (!settings.hapticEnabled) return
     val duration = if (heavy) 24L else 12L
     val amp = ((settings.hapticStrength.coerceIn(0.1f, 1f)) * 200f).toInt().coerceIn(20, 255)

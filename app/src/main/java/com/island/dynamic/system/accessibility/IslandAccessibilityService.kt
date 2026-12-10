@@ -61,6 +61,8 @@ class IslandAccessibilityService : AccessibilityService() {
     private var colorLookupJob: Job? = null
     private var pixelSampleJob: Job? = null
     private var statusWatchJob: Job? = null
+    private var serviceEnableWatchJob: Job? = null
+    private var lastHealthCheckMs: Long = 0L
 
     private var cachedScreenW: Int = 1080
     private var cachedScreenH: Int = 2400
@@ -72,6 +74,7 @@ class IslandAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         refreshCachedGeometry()
         coordinator.setAccessibilityActive(true)
         bridgeHolder.lockScreenHandler = {
@@ -95,6 +98,23 @@ class IslandAccessibilityService : AccessibilityService() {
                 owner = this
             )
             IslandForegroundService.start(this)
+        }
+        serviceEnableWatchJob?.cancel()
+        serviceEnableWatchJob = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            coordinator.uiState
+                .map { it.settings.serviceEnabled }
+                .distinctUntilChanged()
+                .collectLatest { enabled ->
+                    if (enabled) {
+                        overlayWindowHost.attach(
+                            hostContext = this@IslandAccessibilityService,
+                            windowType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                            owner = this@IslandAccessibilityService
+                        )
+                    } else {
+                        overlayWindowHost.detachIfOwner(this@IslandAccessibilityService)
+                    }
+                }
         }
         statusWatchJob?.cancel()
         statusWatchJob = serviceScope.launch {
@@ -125,6 +145,10 @@ class IslandAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 lastWindowsEvalMs = now
+                if (now - lastHealthCheckMs >= 3500L) {
+                    lastHealthCheckMs = now
+                    overlayWindowHost.ensureHealthy(this)
+                }
                 evaluateWindowStates(eventPkg)
                 scheduleTopBarPixelSample(forceDelayMs = 200L)
             }
@@ -171,9 +195,13 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     private fun teardown() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         colorLookupJob?.cancel()
         pixelSampleJob?.cancel()
         statusWatchJob?.cancel()
+        serviceEnableWatchJob?.cancel()
         coordinator.setAccessibilityActive(false)
         bridgeHolder.lockScreenHandler = null
         bridgeHolder.pickPixelColorHandler = null
@@ -231,7 +259,15 @@ class IslandAccessibilityService : AccessibilityService() {
         }
 
         val pkgLower = topAppPackage.orEmpty().lowercase()
-        if (pkgLower.contains("camera") && isLandscape) {
+        val isHomeOrOwnApp = pkgLower == packageName.lowercase() ||
+            pkgLower.contains("launcher") ||
+            pkgLower.contains("miui.home") ||
+            pkgLower.contains("trebuchet") ||
+            pkgLower.contains("quickstep") ||
+            pkgLower.contains("lawnchair")
+        if (isHomeOrOwnApp) {
+            fullscreenDetected = false
+        } else if (pkgLower.contains("camera") && isLandscape) {
             fullscreenDetected = true
         }
 
@@ -501,6 +537,9 @@ class IslandAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        @Volatile
+        var activeInstance: IslandAccessibilityService? = null
+
         fun isEnabled(context: Context): Boolean {
             val expected = ComponentName(context, IslandAccessibilityService::class.java)
             val enabledServices = Settings.Secure.getString(

@@ -10,6 +10,8 @@ import com.island.dynamic.domain.model.CutoutGeometry
 import com.island.dynamic.domain.model.HubDockStyle
 import com.island.dynamic.domain.model.HubIconStyle
 import com.island.dynamic.domain.model.HubToolId
+import com.island.dynamic.domain.model.IslandOpenBehavior
+import com.island.dynamic.domain.model.IslandOpenDestination
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandSettings
 import com.island.dynamic.domain.model.IslandThemeStyle
@@ -20,6 +22,7 @@ import com.island.dynamic.overlay.computeTargetIslandBoxSize
 import com.island.dynamic.overlay.rendersPercentInside
 import com.island.dynamic.system.cutout.CutoutDetector
 import com.island.dynamic.system.update.AppUpdateManager
+import com.island.dynamic.system.update.SmartApkDeltaPatcher
 import com.island.dynamic.tools.downloader.AudioFormatPreset
 import com.island.dynamic.tools.downloader.DownloaderUrlUtils
 import com.island.dynamic.tools.downloader.VideoQualityPreset
@@ -143,22 +146,33 @@ class IslandCoreUnitTests {
     }
 
     @Test
-    fun `default status bar auto-covers screen color and legacy settings migrate to v3`() {
+    fun `default status bar auto-covers screen color and legacy settings migrate to v4`() {
         val defaults = IslandSettings()
         assertEquals(StatusBarBgMode.AUTO, defaults.statusBarBgMode)
+        assertEquals(IslandOpenDestination.HUB, defaults.opensOn)
+        assertEquals(IslandOpenBehavior.TAP, defaults.openGestureMode)
         assertEquals(SettingsDataStore.CURRENT_SETTINGS_REVISION, defaults.settingsRevision)
 
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val v2Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","settingsRevision":2}"""
+        val v2Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","opensOn":"LIVE_ACTIVITY","settingsRevision":2}"""
         val decoded = json.decodeFromString<IslandSettings>(v2Raw)
         val (migrated, changed) = SettingsDataStore.migrateLegacySettingsIfNeeded(v2Raw, decoded)
         assertTrue(changed)
         assertEquals(StatusBarBgMode.AUTO, migrated.statusBarBgMode)
+        assertEquals(IslandOpenDestination.HUB, migrated.opensOn)
         assertEquals(SettingsDataStore.CURRENT_SETTINGS_REVISION, migrated.settingsRevision)
 
-        val v3Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","settingsRevision":3}"""
+        // v3 preserves custom statusBarBgMode while upgrading opensOn to HUB in v4
+        val v3Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","opensOn":"LIVE_ACTIVITY","settingsRevision":3}"""
         val v3Decoded = json.decodeFromString<IslandSettings>(v3Raw)
-        val (kept, keptChanged) = SettingsDataStore.migrateLegacySettingsIfNeeded(v3Raw, v3Decoded)
+        val (v3Migrated, v3Changed) = SettingsDataStore.migrateLegacySettingsIfNeeded(v3Raw, v3Decoded)
+        assertTrue(v3Changed)
+        assertEquals(StatusBarBgMode.TRANSPARENT, v3Migrated.statusBarBgMode)
+        assertEquals(IslandOpenDestination.HUB, v3Migrated.opensOn)
+
+        val v4Raw = """{"idleWidthDp":116.0,"statusBarBgMode":"TRANSPARENT","opensOn":"HUB","settingsRevision":4}"""
+        val v4Decoded = json.decodeFromString<IslandSettings>(v4Raw)
+        val (kept, keptChanged) = SettingsDataStore.migrateLegacySettingsIfNeeded(v4Raw, v4Decoded)
         assertFalse(keptChanged)
         assertEquals(StatusBarBgMode.TRANSPARENT, kept.statusBarBgMode)
     }
@@ -195,7 +209,7 @@ class IslandCoreUnitTests {
     @Test
     fun `legacy NOTICES_CALENDAR json migrates cleanly into separate CALENDAR and NOTICES tools`() {
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
-        val legacyRaw = """{"enabledToolsOrder":["OVERVIEW","NOTICES_CALENDAR","FILES_CONVERTER"],"settingsRevision":3}"""
+        val legacyRaw = """{"enabledToolsOrder":["OVERVIEW","NOTICES_CALENDAR","FILES_CONVERTER"],"settingsRevision":4}"""
         val sanitized = SettingsDataStore.sanitizeLegacyEnums(legacyRaw)
         val decoded = json.decodeFromString<IslandSettings>(sanitized)
         val (migrated, changed) = SettingsDataStore.migrateLegacySettingsIfNeeded(sanitized, decoded)
@@ -887,5 +901,77 @@ class IslandCoreUnitTests {
         // Clamping safety out of bounds
         assertEquals(0.60f, resolveGlassMetrics(0.10f).glossiness, 0.001f)
         assertEquals(0.90f, resolveGlassMetrics(1.50f).glossiness, 0.001f)
+    }
+
+    @Test
+    fun `smart apk delta patcher reuses unchanged zip payloads locally and reconstructs exact sha256`() {
+        val tmpDir = kotlin.io.path.createTempDirectory("delta_test").toFile()
+        try {
+            val oldApk = java.io.File(tmpDir, "old.apk")
+            val newApk = java.io.File(tmpDir, "new.apk")
+            val partApk = java.io.File(tmpDir, "reconstructed.apk.part")
+
+            val sharedNativeLib = ByteArray(320 * 1024) { idx -> ((idx * 37 + 11) and 0xFF).toByte() }
+            val sharedFontAsset = ByteArray(128 * 1024) { idx -> ((idx * 17 + 5) and 0xFF).toByte() }
+            val oldClassesDex = ByteArray(24 * 1024) { idx -> (idx and 0xFF).toByte() }
+            val newClassesDex = ByteArray(28 * 1024) { idx -> ((idx + 99) and 0xFF).toByte() }
+
+            fun writeMockApk(out: java.io.File, dexBytes: ByteArray) {
+                java.util.zip.ZipOutputStream(java.io.FileOutputStream(out)).use { zos ->
+                    fun putStored(name: String, data: ByteArray) {
+                        val crc = java.util.zip.CRC32().apply { update(data) }.value
+                        val entry = java.util.zip.ZipEntry(name).apply {
+                            method = java.util.zip.ZipEntry.STORED
+                            size = data.size.toLong()
+                            compressedSize = data.size.toLong()
+                            this.crc = crc
+                        }
+                        zos.putNextEntry(entry)
+                        zos.write(data)
+                        zos.closeEntry()
+                    }
+                    putStored("classes.dex", dexBytes)
+                    putStored("lib/arm64-v8a/libffmpeg.zip.so", sharedNativeLib)
+                    putStored("assets/fonts/NotoSansBengali.ttf", sharedFontAsset)
+                }
+            }
+
+            writeMockApk(oldApk, oldClassesDex)
+            writeMockApk(newApk, newClassesDex)
+
+            val rawManifest = SmartApkDeltaPatcher.generateDeltaManifestJson(newApk)
+            val parsedManifest = SmartApkDeltaPatcher.parseManifestJson(rawManifest)
+            assertTrue(parsedManifest != null)
+
+            val plan = SmartApkDeltaPatcher.prepareLocalSeedAndMissingRanges(
+                installedApkFile = oldApk,
+                manifest = parsedManifest!!,
+                partFile = partApk
+            )
+
+            // Over 85% of bytes (sharedNativeLib + sharedFontAsset) are reused locally!
+            assertTrue(plan.reusedLocalBytes >= (320 + 128) * 1024L - 4096L)
+            assertTrue(plan.networkFetchBytes < newApk.length() / 4L)
+
+            // Simulate HTTP Range fetch for ONLY the uncovered chunks
+            java.io.RandomAccessFile(newApk, "r").use { src ->
+                java.io.RandomAccessFile(partApk, "rw").use { dst ->
+                    for (range in plan.networkChunks) {
+                        val len = (range.last - range.first + 1L).toInt()
+                        val buf = ByteArray(len)
+                        src.seek(range.first)
+                        src.readFully(buf)
+                        dst.seek(range.first)
+                        dst.write(buf)
+                    }
+                }
+            }
+
+            // Reconstructed file must match the full SHA-256 of newApk bit-for-bit!
+            assertTrue(SmartApkDeltaPatcher.verifyFullFileSha256(partApk, plan.expectedApkSha256))
+            assertEquals(newApk.length(), partApk.length())
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

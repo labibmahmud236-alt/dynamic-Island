@@ -224,6 +224,7 @@ data class QuickControlsState(
 
 data class IslandUiState(
     val settings: IslandSettings = IslandSettings(),
+    val isSettingsLoaded: Boolean = false,
     val presentationMode: IslandPresentationMode = IslandPresentationMode.IDLE,
     val activeBannerNotification: IslandNotification? = null,
     val primaryActivity: LiveActivityItem? = null,
