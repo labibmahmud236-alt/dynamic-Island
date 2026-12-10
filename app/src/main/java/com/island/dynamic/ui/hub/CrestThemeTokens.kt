@@ -9,6 +9,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -86,7 +88,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -110,6 +114,36 @@ import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandSettings
 import java.util.Locale
 
+data class GlassRenderMetrics(
+    val glossiness: Float,
+    val overlayBgAlpha: Float,
+    val overlayCardAlpha: Float,
+    val inAppCardAlpha: Float,
+    val overlayBlurRadiusPx: Int,
+    val backdropBlurDp: Float,
+    val rimHighlightAlpha: Float,
+    val sheenAlpha: Float
+)
+
+/**
+ * Maps user-controlled glass glossiness (`0.60` = heavy milky frost -> `0.90` = crystal clear glass)
+ * into synchronized blur radii, translucency alphas, and specular glass rim intensities.
+ */
+fun resolveGlassMetrics(rawGlossiness: Float): GlassRenderMetrics {
+    val g = rawGlossiness.coerceIn(0.60f, 0.90f)
+    val t = ((g - 0.60f) / 0.30f).coerceIn(0f, 1f)
+    return GlassRenderMetrics(
+        glossiness = g,
+        overlayBgAlpha = (0.78f - t * 0.44f).coerceIn(0.32f, 0.80f),
+        overlayCardAlpha = (0.70f - t * 0.38f).coerceIn(0.30f, 0.74f),
+        inAppCardAlpha = (0.82f - t * 0.38f).coerceIn(0.42f, 0.85f),
+        overlayBlurRadiusPx = (68f - t * 56f).toInt().coerceIn(8, 72),
+        backdropBlurDp = (28f - t * 25.5f).coerceIn(2f, 30f),
+        rimHighlightAlpha = (0.32f + t * 0.44f).coerceIn(0.28f, 0.80f),
+        sheenAlpha = (0.14f + t * 0.16f).coerceIn(0.12f, 0.34f)
+    )
+}
+
 data class CrestPalette(
     val bg: Color,
     val bgGradientEnd: Color,
@@ -132,11 +166,27 @@ data class CrestPalette(
     val isLight: Boolean,
     val isMaterial: Boolean,
     val cardCornerDp: Int,
-    val surfaceStyle: CrestSurfaceStyle = CrestSurfaceStyle.STANDARD
+    val surfaceStyle: CrestSurfaceStyle = CrestSurfaceStyle.STANDARD,
+    val glassGlossiness: Float = 0.75f,
+    val glassMetrics: GlassRenderMetrics = resolveGlassMetrics(0.75f)
 ) {
+    val isGlass: Boolean
+        get() = surfaceStyle.isGlassSurface
+
     fun ambientBackgroundBrush(): Brush = when (surfaceStyle) {
+        CrestSurfaceStyle.FROSTED_GLASS -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = glassMetrics.sheenAlpha * 0.55f),
+                bg.copy(alpha = glassMetrics.overlayBgAlpha),
+                bgGradientEnd.copy(alpha = (glassMetrics.overlayBgAlpha + 0.08f).coerceAtMost(0.86f))
+            )
+        )
         CrestSurfaceStyle.LIQUID_GLASS -> Brush.linearGradient(
-            colors = listOf(bg, bgGradientEnd, Color(0xFFE6F2FA))
+            colors = listOf(
+                bg.copy(alpha = glassMetrics.overlayBgAlpha),
+                bgGradientEnd.copy(alpha = glassMetrics.overlayBgAlpha),
+                Color(0xFFE6F2FA).copy(alpha = glassMetrics.overlayBgAlpha)
+            )
         )
         CrestSurfaceStyle.CYBER_GLOW -> Brush.verticalGradient(
             colors = listOf(bg, bgGradientEnd)
@@ -144,6 +194,27 @@ data class CrestPalette(
         else -> Brush.verticalGradient(
             colors = listOf(bg, bgGradientEnd)
         )
+    }
+
+    fun glassOverlayBrush(): Brush {
+        val m = glassMetrics
+        return when (surfaceStyle) {
+            CrestSurfaceStyle.FROSTED_GLASS -> Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF2B2F38).copy(alpha = m.overlayBgAlpha),
+                    Color(0xFF171A21).copy(alpha = (m.overlayBgAlpha * 0.94f).coerceAtLeast(0.28f)),
+                    Color(0xFF222630).copy(alpha = m.overlayBgAlpha)
+                )
+            )
+            CrestSurfaceStyle.LIQUID_GLASS -> Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFF6F8FF).copy(alpha = (m.overlayBgAlpha + 0.08f).coerceAtMost(0.88f)),
+                    Color(0xFFE5ECFA).copy(alpha = m.overlayBgAlpha),
+                    Color(0xFFDEF3F8).copy(alpha = (m.overlayBgAlpha + 0.04f).coerceAtMost(0.86f))
+                )
+            )
+            else -> ambientBackgroundBrush()
+        }
     }
 }
 
@@ -154,15 +225,18 @@ fun resolveCrestPalette(settings: IslandSettings): CrestPalette =
     resolveCrestPaletteForPreset(
         preset = settings.hubColorPreset,
         isMaterial = settings.hubStyleMode == CrestVisualStyle.MATERIAL,
-        pureBlackDark = settings.hubPureBlack
+        pureBlackDark = settings.hubPureBlack,
+        glassGlossiness = settings.hubGlassGlossiness
     )
 
 fun resolveCrestPaletteForPreset(
     preset: CrestColorPreset,
     isMaterial: Boolean = false,
-    pureBlackDark: Boolean = false
+    pureBlackDark: Boolean = false,
+    glassGlossiness: Float = 0.75f
 ): CrestPalette {
-    val usePureBlack = !preset.isLight && pureBlackDark
+    val gMetrics = resolveGlassMetrics(glassGlossiness)
+    val usePureBlack = !preset.isLight && pureBlackDark && !preset.isGlassTheme
     val baseBg = if (usePureBlack) Color(0xFF000000) else Color(preset.bgHex)
     val bgEnd = if (usePureBlack) Color(0xFF050608) else preset.bgGradientEndHex.toColorOr(baseBg)
     val cardBg = if (usePureBlack) Color(0xFF0D0E10) else Color(preset.cardHex)
@@ -175,7 +249,7 @@ fun resolveCrestPaletteForPreset(
     val cornerDp = when {
         isMaterial -> 20
         preset.surfaceStyle == CrestSurfaceStyle.NEUMORPHIC_SOFT -> 18
-        preset.surfaceStyle == CrestSurfaceStyle.LIQUID_GLASS -> 18
+        preset.surfaceStyle == CrestSurfaceStyle.LIQUID_GLASS || preset.surfaceStyle == CrestSurfaceStyle.FROSTED_GLASS -> 18
         preset.surfaceStyle == CrestSurfaceStyle.BOTANICAL_SOFT -> 16
         else -> 14
     }
@@ -210,7 +284,9 @@ fun resolveCrestPaletteForPreset(
             isLight = true,
             isMaterial = isMaterial,
             cardCornerDp = cornerDp,
-            surfaceStyle = preset.surfaceStyle
+            surfaceStyle = preset.surfaceStyle,
+            glassGlossiness = gMetrics.glossiness,
+            glassMetrics = gMetrics
         )
     } else {
         val fallbackElevated = Color(
@@ -248,7 +324,9 @@ fun resolveCrestPaletteForPreset(
             isLight = false,
             isMaterial = isMaterial,
             cardCornerDp = cornerDp,
-            surfaceStyle = if (usePureBlack) CrestSurfaceStyle.STANDARD else preset.surfaceStyle
+            surfaceStyle = if (usePureBlack) CrestSurfaceStyle.STANDARD else preset.surfaceStyle,
+            glassGlossiness = gMetrics.glossiness,
+            glassMetrics = gMetrics
         )
     }
 }
@@ -256,6 +334,8 @@ fun resolveCrestPaletteForPreset(
 val LocalCrestPalette = compositionLocalOf {
     resolveCrestPalette(IslandSettings())
 }
+
+val LocalIsOverlaySurface = compositionLocalOf { false }
 
 object CrestTokens {
     val BgBlack: Color @Composable get() = LocalCrestPalette.current.bg
@@ -334,6 +414,95 @@ fun launchOverlayHubAction(
 }
 
 @Composable
+fun GlassStudioBackdrop(
+    palette: CrestPalette,
+    modifier: Modifier = Modifier
+) {
+    val blurDp = palette.glassMetrics.backdropBlurDp.dp
+    val isDarkGlass = !palette.isLight
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(blurDp)
+        ) {
+            val w = size.width
+            val h = size.height
+            // Studio ambient wall gradient
+            drawRect(
+                brush = if (isDarkGlass) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF232024),
+                            Color(0xFF151820),
+                            Color(0xFF2B2420),
+                            Color(0xFF12151C)
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(w, h)
+                    )
+                } else {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFEDE8F8),
+                            Color(0xFFE3EFFC),
+                            Color(0xFFF5E9EC),
+                            Color(0xFFDDF3F2)
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(w, h)
+                    )
+                }
+            )
+            // Soft architectural 3D spheres behind the glass (react visibly to 0.6 -> 0.9 blur!)
+            val orbs = if (isDarkGlass) {
+                listOf(
+                    Triple(Offset(w * 0.18f, h * 0.14f), w * 0.24f, Color(0xFFD6B59C)),
+                    Triple(Offset(w * 0.84f, h * 0.22f), w * 0.28f, Color(0xFF475569)),
+                    Triple(Offset(w * 0.72f, h * 0.56f), w * 0.30f, Color(0xFF7C8DA6)),
+                    Triple(Offset(w * 0.16f, h * 0.72f), w * 0.26f, Color(0xFFC9A68B)),
+                    Triple(Offset(w * 0.54f, h * 0.88f), w * 0.22f, Color(0xFF64748B))
+                )
+            } else {
+                listOf(
+                    Triple(Offset(w * 0.16f, h * 0.15f), w * 0.28f, Color(0xFF8B74FF)),
+                    Triple(Offset(w * 0.86f, h * 0.25f), w * 0.26f, Color(0xFF3CD4C8)),
+                    Triple(Offset(w * 0.24f, h * 0.62f), w * 0.30f, Color(0xFFF4A6C8)),
+                    Triple(Offset(w * 0.80f, h * 0.78f), w * 0.26f, Color(0xFF7B6CF8))
+                )
+            }
+            orbs.forEach { (center, radius, color) ->
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            color.copy(alpha = if (isDarkGlass) 0.52f else 0.45f),
+                            color.copy(alpha = if (isDarkGlass) 0.18f else 0.16f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
+            }
+        }
+        // Subtle frosted veil matching current glossiness
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (isDarkGlass) {
+                        Color(0xFF101218).copy(alpha = (palette.glassMetrics.overlayBgAlpha * 0.55f).coerceIn(0.18f, 0.52f))
+                    } else {
+                        Color.White.copy(alpha = (palette.glassMetrics.overlayBgAlpha * 0.42f).coerceIn(0.14f, 0.42f))
+                    }
+                )
+        )
+    }
+}
+
+@Composable
 fun CrestCard(
     modifier: Modifier = Modifier,
     containerColor: Color = CrestTokens.CardDark,
@@ -342,16 +511,34 @@ fun CrestCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val p = LocalCrestPalette.current
+    val isOverlay = LocalIsOverlaySurface.current
+    val m = p.glassMetrics
     val shape = RoundedCornerShape(p.cardCornerDp.dp)
+    val effectiveContainer = if (p.isGlass) {
+        val alpha = if (isOverlay) m.overlayCardAlpha else m.inAppCardAlpha
+        containerColor.copy(alpha = alpha)
+    } else {
+        containerColor
+    }
     val borderStroke = when (p.surfaceStyle) {
-        CrestSurfaceStyle.WIREFRAME_MATTE -> BorderStroke(1.15.dp, borderColor.copy(alpha = 0.85f))
-        CrestSurfaceStyle.LIQUID_GLASS -> BorderStroke(
-            width = 1.2.dp,
+        CrestSurfaceStyle.FROSTED_GLASS -> BorderStroke(
+            width = 1.15.dp,
             brush = Brush.linearGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.92f),
-                    p.activePillBg.copy(alpha = 0.35f),
-                    p.accentBlue.copy(alpha = 0.45f)
+                    Color.White.copy(alpha = m.rimHighlightAlpha),
+                    Color.White.copy(alpha = m.rimHighlightAlpha * 0.28f),
+                    Color(0xFFEADBC8).copy(alpha = m.rimHighlightAlpha * 0.65f)
+                )
+            )
+        )
+        CrestSurfaceStyle.WIREFRAME_MATTE -> BorderStroke(1.15.dp, borderColor.copy(alpha = 0.85f))
+        CrestSurfaceStyle.LIQUID_GLASS -> BorderStroke(
+            width = 1.25.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = (m.rimHighlightAlpha + 0.2f).coerceAtMost(0.98f)),
+                    p.activePillBg.copy(alpha = 0.35f + m.sheenAlpha * 0.6f),
+                    p.accentBlue.copy(alpha = 0.45f + m.sheenAlpha * 0.5f)
                 )
             )
         )
@@ -370,18 +557,31 @@ fun CrestCard(
     }
     val elevation = when (p.surfaceStyle) {
         CrestSurfaceStyle.NEUMORPHIC_SOFT -> 3.dp
-        CrestSurfaceStyle.LIQUID_GLASS -> 2.5.dp
+        CrestSurfaceStyle.LIQUID_GLASS -> 2.dp
         CrestSurfaceStyle.BOTANICAL_SOFT -> 1.5.dp
         else -> 0.dp
     }
     Surface(
         modifier = modifier,
-        color = containerColor,
+        color = effectiveContainer,
         shape = shape,
         border = borderStroke,
         shadowElevation = elevation
     ) {
-        Column(modifier = Modifier.padding(padding), content = content)
+        val sheenMod = if (p.isGlass) {
+            Modifier.background(
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = m.sheenAlpha * (if (p.isLight) 0.65f else 0.52f)),
+                        Color.Transparent,
+                        Color.White.copy(alpha = m.sheenAlpha * 0.18f)
+                    )
+                )
+            )
+        } else {
+            Modifier
+        }
+        Column(modifier = sheenMod.padding(padding), content = content)
     }
 }
 

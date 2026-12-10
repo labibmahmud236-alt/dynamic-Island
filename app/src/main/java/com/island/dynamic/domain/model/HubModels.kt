@@ -425,11 +425,15 @@ enum class HubIconStyle(
 @Serializable
 enum class CrestSurfaceStyle(val badgeLabel: String) {
     STANDARD("Slate"),
+    FROSTED_GLASS("Frosted"),
     NEUMORPHIC_SOFT("Soft 3D"),
     WIREFRAME_MATTE("Wireframe"),
     LIQUID_GLASS("Glass"),
     BOTANICAL_SOFT("Organic"),
-    CYBER_GLOW("Cyber")
+    CYBER_GLOW("Cyber");
+
+    val isGlassSurface: Boolean
+        get() = this == FROSTED_GLASS || this == LIQUID_GLASS
 }
 
 @Serializable
@@ -475,7 +479,27 @@ enum class CrestColorPreset(
         bgGradientEndHex = 0xFF191D20
     ),
 
-    // 8 Designer UI Kit Themes
+    // 9 Designer UI Kit Themes (including Live Adjustable Frosted Glass)
+    FROSTED_GLASS(
+        displayName = "Frosted Glass",
+        bgHex = 0xFF191C22,
+        cardHex = 0xFF252932,
+        accentHex = 0xFFF3EFE8,
+        isLight = false,
+        tagline = "Real translucent frosted glass with 0.6–0.9 glossiness",
+        surfaceStyle = CrestSurfaceStyle.FROSTED_GLASS,
+        isDesignerKit = true,
+        cardElevatedHex = 0xFF333944,
+        borderHex = 0xFFE6EDF5,
+        textPrimaryHex = 0xFFFFFFFF,
+        textSecondaryHex = 0xFFE2E8F0,
+        textMutedHex = 0xFFC5CFD9,
+        accentFgHex = 0xFF14171C,
+        secondaryAccentHex = 0xFF93C5FD,
+        toggleHex = 0xFF34D399,
+        sliderTrackHex = 0xFF3A414E,
+        bgGradientEndHex = 0xFF12151A
+    ),
     BLUSH_CLAY(
         displayName = "Blush Clay",
         bgHex = 0xFFF0E9E1,
@@ -652,6 +676,9 @@ enum class CrestColorPreset(
     ROSE_PINE("Rosé Pine", 0xFF191724, 0xFF1F1D2E, 0xFFEBBCBA, false, "Muted rose & twilight"),
     GRUVBOX_DARK("Gruvbox Dark", 0xFF1D2021, 0xFF282828, 0xFFFABD2F, false, "Retro warm amber dark"),
     EVERFOREST("Everforest", 0xFF272E33, 0xFF2D353B, 0xFFA7C080, false, "Soft forest moss dark");
+
+    val isGlassTheme: Boolean
+        get() = surfaceStyle.isGlassSurface
 
     companion object {
         val designerKits: List<CrestColorPreset>

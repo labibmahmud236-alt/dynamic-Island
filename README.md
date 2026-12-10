@@ -4,7 +4,7 @@
 
 # Dynamic Island — Crest Tool-Hub Edition
 
-**iPhone-style Interactive Dynamic Island + 34-Tool Floating Command Hub, 23 App & Hub UI Themes, Built-In Online Music Streamer, Offline 4K Video Downloader, 17 Animated Dock Bars & 16 Designer Icon Packs — Built in Native Kotlin & Jetpack Compose.**
+**iPhone-style Interactive Dynamic Island + 34-Tool Floating Command Hub, 24 App & Hub UI Themes (with Live 0.6–0.9 Frosted Glass Control), Built-In Online Music Streamer, Offline 4K Video Downloader, 17 Animated Dock Bars & 16 Designer Icon Packs — Built in Native Kotlin & Jetpack Compose.**
 
 [![Latest Release](https://img.shields.io/github/v/release/labibmahmud236-alt/dynamic-Island?style=for-the-badge&color=34D399&label=Download%20APK)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026–35)-1E2225?style=for-the-badge&logo=android&logoColor=34D399)](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)
@@ -30,7 +30,7 @@ Unlike simple notch-decoration apps, **Dynamic Island — Crest Tool-Hub** wraps
 
 - **One-Tap Floating Tool-Hub (34 Tools)** — Tap the Dynamic Island anytime to open Overview controls, Music Streamer, Universal File Converter, 4K Video Downloader, Ask AI, Clipboard, Notes, Calculator, Code Runner, Weather, Calendar, Capture, and more.
 - **Built-In Auto-Updater** — Automatically checks GitHub Releases on launch and downloads updates directly inside the app with 10x parallel Range acceleration and one-tap APK install.
-- **23 App & Floating Hub UI Themes + 272 Dock Combos** — Transform both the main app and the Floating Dynamic Island Expanded Hub with **9 Designer UI Kits** (*Crest Slate*, *Blush Clay*, *Nordic Slate*, *Liquid Glass*, *Sage Dune*, *Coral OS*, *Solar Neo*, *Olive Kit*, *Calm Forest*) + **14 Developer Palettes**, **17 animated bottom dock bar designs**, **16 designer icon packs**, **9 Dynamic Island border themes**, and pixel-exact camera cutout positioning.
+- **24 App & Floating Hub UI Themes (incl. Adjustable Frosted Glass) + 272 Dock Combos** — Transform both the main app and the Floating Dynamic Island Expanded Hub with **10 Designer UI Kits** (*Crest Slate*, *Frosted Glass* with live **`0.6`–`0.9` Glossiness timeline scrubber & Android 12+ hardware background blur**, *Blush Clay*, *Nordic Slate*, *Liquid Glass*, *Sage Dune*, *Coral OS*, *Solar Neo*, *Olive Kit*, *Calm Forest*) + **14 Developer Palettes**, **17 animated bottom dock bar designs**, **16 designer icon packs**, **9 Dynamic Island border themes**, and pixel-exact camera cutout positioning.
 - **Privacy First** — Zero default telemetry, local encrypted Keystore storage for API keys & Vault entries, and full on-device file conversion with Bangla Unicode support.
 
 ---
@@ -304,15 +304,15 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 ---
 
-### 15. 23 App & Floating Hub UI Themes (9 Designer UI Kits + 14 Palettes)
+### 15. 24 App & Floating Hub UI Themes (Live Frosted Glass 0.6–0.9 + Designer UI Kits)
 
-<img src="docs/cards/card-20-app-ui-themes.jpg" width="100%" alt="23 App and Hub UI Themes Studio" />
+<img src="docs/cards/card-20-app-ui-themes.jpg" width="100%" alt="24 App and Hub UI Themes Studio" />
 
 **Screens Shown:** `Customize → App & Hub UI Themes` (Top Designer UI Kits Gallery & Bottom Surface Geometry / 14 Palettes)  
 **What This Screen Does:**
 - **Transforms BOTH the Main App & Floating Dynamic Island Hub Instantly:** Tap any theme to re-skin the entire app (Dashboard, Hub, Customize, Apps, Settings, Navigation Bar) AND the popup Floating Dynamic Island Tool-Hub window simultaneously with matching colors, typography contrast, and surface finishes.
-- **Live Interactive Theme Preview:** Preview primary/secondary buttons, toggle switch, slider bar, color swatches, and surface style badge (`Soft 3D`, `Wireframe`, `Glass`, `Organic`, `Cyber`, `Slate`) right at the top of the studio.
-- **9 Designer UI Kits:** Choose from **Crest Slate**, **Blush Clay** *(Soft 3D warm cream & dusty peach)*, **Nordic Slate** *(matte blue-grey wireframe)*, **Liquid Glass** *(frosted pearl glass with iris violet & aqua glow)*, **Sage Dune** *(celadon sage & terracotta amber)*, **Coral OS** *(dark petrol teal & glowing coral)*, **Solar Neo** *(pure white tactile neomorphism & sunny gold)*, **Olive Kit** *(warm ivory & deep olive `#556347`)*, and **Calm Forest** *(serene ivory, forest green `#0F5132` & mint)*.
+- **Adjustable Frosted & Liquid Glass (`0.60` → `0.90` Timeline Scrubber):** Selecting **Frosted Glass** or **Liquid Glass** opens a smooth draggable glossiness control bar (`0.6 Frost` · `0.7 Satin` · `0.8 Silky` · `0.9 Clear`) with real Android 12+ cross-window hardware blur on the Floating Dynamic Island and live GPU backdrop blur inside the main app.
+- **10 Designer UI Kits:** Choose from **Crest Slate**, **Frosted Glass** *(real translucent frosted glass with 0.6–0.9 glossiness control)*, **Blush Clay** *(Soft 3D warm cream & dusty peach)*, **Nordic Slate** *(matte blue-grey wireframe)*, **Liquid Glass** *(frosted pearl glass with iris violet & aqua glow)*, **Sage Dune** *(celadon sage & terracotta amber)*, **Coral OS** *(dark petrol teal & glowing coral)*, **Solar Neo** *(pure white tactile neomorphism & sunny gold)*, **Olive Kit** *(warm ivory & deep olive `#556347`)*, and **Calm Forest** *(serene ivory, forest green `#0F5132` & mint)*.
 - **Geometry, Pure Black AMOLED & 14 Developer Palettes:** Switch between **Crest** crisp geometric corners or **Material** softer pills, toggle **Pure Black AMOLED (`#000000`)** on dark themes, or pick from 14 classic palettes (`Pure Black`, `Dark`, `Light`, `One Dark Pro`, `GitHub Dark/Light`, `Dracula`, `Night Owl`, `Catppuccin Mocha/Latte`, `Nord`, `Rosé Pine`, `Gruvbox Dark`, `Everforest`).
 
 ---
@@ -374,8 +374,8 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 1. Go to **[GitHub Releases](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)**.
 2. Download the matching signed APK for your device:
-   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.9-arm64-v8a.apk`
-   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.9-armeabi-v7a.apk`
+   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.10-arm64-v8a.apk`
+   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.10-armeabi-v7a.apk`
 3. Install the APK, open **Dynamic Island**, and complete the quick **Guided Setup Wizard** (grant **Display Over Other Apps**, **Accessibility Service** for top-cutout touch & overlay coverage, and **Notification Access**).
 4. Once installed, future updates arrive automatically inside **Home → App Updates**!
 

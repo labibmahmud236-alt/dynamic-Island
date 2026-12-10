@@ -201,20 +201,29 @@ fun DynamicIslandSurface(
     val hubPalette = remember(
         settings.hubColorPreset,
         settings.hubStyleMode,
-        settings.hubPureBlack
+        settings.hubPureBlack,
+        settings.hubGlassGlossiness
     ) {
         com.island.dynamic.ui.hub.resolveCrestPalette(settings)
     }
     // When the Expanded Tool-Hub is open, harmonize its container & rim with the selected App & Hub UI Theme
-    // while preserving explicit custom island borders (Gradient Stroke, Neon Glow, White Stroke, Glass Blur).
+    // while preserving explicit custom island borders (Gradient Stroke, Neon Glow, White Stroke).
     val visuals = if (mode == IslandPresentationMode.EXPANDED_HUB) {
         val preserveCustomBorder = settings.themeStyle == IslandThemeStyle.GRADIENT_STROKE ||
             settings.themeStyle == IslandThemeStyle.GLOW_NEON ||
             settings.themeStyle == IslandThemeStyle.BLACK_WHITE_STROKE
+        val gm = hubPalette.glassMetrics
         val themedBorderBrush = when (hubPalette.surfaceStyle) {
+            com.island.dynamic.domain.model.CrestSurfaceStyle.FROSTED_GLASS -> Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = gm.rimHighlightAlpha),
+                    Color.White.copy(alpha = gm.rimHighlightAlpha * 0.25f),
+                    Color(0xFFEADBC8).copy(alpha = gm.rimHighlightAlpha * 0.8f)
+                )
+            )
             com.island.dynamic.domain.model.CrestSurfaceStyle.LIQUID_GLASS -> Brush.linearGradient(
                 listOf(
-                    Color.White.copy(alpha = 0.95f),
+                    Color.White.copy(alpha = (gm.rimHighlightAlpha + 0.2f).coerceAtMost(0.98f)),
                     hubPalette.activePillBg.copy(alpha = 0.55f),
                     hubPalette.accentBlue.copy(alpha = 0.65f)
                 )
@@ -230,12 +239,12 @@ fun DynamicIslandSurface(
             )
         }
         baseVisuals.copy(
-            containerBrush = hubPalette.ambientBackgroundBrush(),
+            containerBrush = if (hubPalette.isGlass) hubPalette.glassOverlayBrush() else hubPalette.ambientBackgroundBrush(),
             contentColor = hubPalette.textPrimary,
             secondaryTextColor = hubPalette.textSecondary,
             accentColor = hubPalette.activePillBg,
             borderBrush = if (preserveCustomBorder) baseVisuals.borderBrush else themedBorderBrush,
-            borderWidth = if (preserveCustomBorder) baseVisuals.borderWidth else 1.25.dp
+            borderWidth = if (preserveCustomBorder) baseVisuals.borderWidth else if (hubPalette.isGlass) 1.4.dp else 1.25.dp
         )
     } else {
         baseVisuals

@@ -210,6 +210,7 @@ data class IslandSettings(
     val hubDockStyle: HubDockStyle = HubDockStyle.CREST_PILL,
     val hubIconStyle: HubIconStyle = HubIconStyle.CLASSIC_DEFAULT,
     val hubPureBlack: Boolean = false,
+    val hubGlassGlossiness: Float = 0.75f,
     val localCalendarEvents: List<CustomCalendarEventUi> = emptyList(),
     val settingsRevision: Int = 3
 )

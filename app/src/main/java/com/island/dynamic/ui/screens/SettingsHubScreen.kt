@@ -70,6 +70,7 @@ import com.island.dynamic.ui.hub.CrestIosSwitch
 import com.island.dynamic.ui.hub.CrestPrimaryButton
 import com.island.dynamic.ui.hub.CrestTokens
 import com.island.dynamic.ui.hub.DesignerThemeKitCard
+import com.island.dynamic.ui.hub.GlassGlossinessControlCard
 import com.island.dynamic.ui.hub.HubDockStyleLivePlayground
 import com.island.dynamic.ui.hub.LocalCrestPalette
 import com.island.dynamic.ui.hub.resolveCrestPalette
@@ -284,7 +285,7 @@ private fun SettingsSectionDetail(
             }
 
             SettingsSectionId.APPEARANCE -> {
-                val dockPalette = remember(settings.hubColorPreset, settings.hubStyleMode, settings.hubPureBlack) {
+                val dockPalette = remember(settings.hubColorPreset, settings.hubStyleMode, settings.hubPureBlack, settings.hubGlassGlossiness) {
                     resolveCrestPalette(settings)
                 }
                 CrestCard {
@@ -533,6 +534,16 @@ private fun SettingsSectionDetail(
                     }
                 }
 
+                if (settings.hubColorPreset.isGlassTheme) {
+                    GlassGlossinessControlCard(
+                        glossiness = settings.hubGlassGlossiness,
+                        isLightGlass = settings.hubColorPreset.isLight,
+                        onGlossinessChange = { g ->
+                            update { it.copy(hubGlassGlossiness = g.coerceIn(0.60f, 0.90f)) }
+                        }
+                    )
+                }
+
                 CrestCard {
                     Text(
                         "Designer UI Kits (${settings.hubColorPreset.displayName})",
@@ -557,6 +568,7 @@ private fun SettingsSectionDetail(
                                     selected = settings.hubColorPreset == preset,
                                     isMaterial = settings.hubStyleMode == CrestVisualStyle.MATERIAL,
                                     pureBlack = settings.hubPureBlack,
+                                    glassGlossiness = settings.hubGlassGlossiness,
                                     onClick = { update { it.copy(hubColorPreset = preset) } },
                                     modifier = Modifier.weight(1f)
                                 )

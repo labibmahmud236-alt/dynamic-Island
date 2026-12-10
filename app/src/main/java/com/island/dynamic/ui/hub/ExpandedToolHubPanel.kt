@@ -106,10 +106,12 @@ fun ExpandedToolHubPanel(
     val palette = remember(
         uiState.settings.hubColorPreset,
         uiState.settings.hubStyleMode,
-        uiState.settings.hubPureBlack
+        uiState.settings.hubPureBlack,
+        uiState.settings.hubGlassGlossiness
     ) {
         resolveCrestPalette(uiState.settings)
     }
+    val isOverlay = LocalIsOverlaySurface.current
 
     val enabledTools = remember(uiState.settings.enabledToolsOrder) {
         uiState.settings.enabledToolsOrder.distinct().ifEmpty { listOf(HubToolId.OVERVIEW) }
@@ -122,10 +124,29 @@ fun ExpandedToolHubPanel(
     var globalQuery by remember { mutableStateOf("") }
 
     CompositionLocalProvider(LocalCrestPalette provides palette) {
+        val bgModifier = if (palette.isGlass) {
+            // In both Floating Overlay (live hardware blur behind translucent surface) and In-App Glass Studio Backdrop,
+            // keep the inner panel canvas transparent/sheen so the real blurred backdrop shines cleanly through.
+            if (isOverlay) {
+                Modifier.background(
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.Color.White.copy(alpha = palette.glassMetrics.sheenAlpha * 0.42f),
+                            androidx.compose.ui.graphics.Color.Transparent,
+                            androidx.compose.ui.graphics.Color.White.copy(alpha = palette.glassMetrics.sheenAlpha * 0.14f)
+                        )
+                    )
+                )
+            } else {
+                Modifier
+            }
+        } else {
+            Modifier.background(palette.ambientBackgroundBrush())
+        }
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(palette.ambientBackgroundBrush())
+                .then(bgModifier)
                 .padding(horizontal = 10.dp, vertical = 7.dp)
         ) {
             // Compact Top Strip: Live Profile badge + quick Search trigger (without stealing content height)

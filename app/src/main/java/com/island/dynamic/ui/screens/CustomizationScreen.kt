@@ -87,6 +87,7 @@ import com.island.dynamic.ui.hub.AppThemeLivePreviewCard
 import com.island.dynamic.ui.hub.AppThemeStyleOptionsCard
 import com.island.dynamic.ui.hub.ClassicThemeSwatchTile
 import com.island.dynamic.ui.hub.DesignerThemeKitCard
+import com.island.dynamic.ui.hub.GlassGlossinessControlCard
 import com.island.dynamic.ui.hub.HubDockStyleLivePlayground
 import com.island.dynamic.ui.hub.HubDockStylePreviewCard
 import com.island.dynamic.ui.hub.HubIconStylePreviewCard
@@ -240,7 +241,8 @@ fun CustomizationScreen(
     val hubPalette = remember(
         settings.hubColorPreset,
         settings.hubStyleMode,
-        settings.hubPureBlack
+        settings.hubPureBlack,
+        settings.hubGlassGlossiness
     ) {
         resolveCrestPalette(settings)
     }
@@ -310,14 +312,26 @@ fun CustomizationScreen(
                 item { Spacer(Modifier.height(12.dp)) }
             }
 
-            // App & Floating Hub UI Themes (Crest Default + 8 Designer UI Kits + 14 Classic Palettes)
+            // App & Floating Hub UI Themes (Crest Default + 9 Designer UI Kits incl. Frosted Glass + 14 Classic Palettes)
             if (currentPage == CustomizePage.APP_UI_THEME) {
                 item(key = "app_theme_live_preview") {
                     AppThemeLivePreviewCard(
                         activePreset = settings.hubColorPreset,
                         styleMode = settings.hubStyleMode,
-                        pureBlack = settings.hubPureBlack
+                        pureBlack = settings.hubPureBlack,
+                        glassGlossiness = settings.hubGlassGlossiness
                     )
+                }
+                if (settings.hubColorPreset.isGlassTheme) {
+                    item(key = "app_theme_glass_glossiness") {
+                        GlassGlossinessControlCard(
+                            glossiness = settings.hubGlassGlossiness,
+                            isLightGlass = settings.hubColorPreset.isLight,
+                            onGlossinessChange = { g ->
+                                viewModel.updateSettings { it.copy(hubGlassGlossiness = g.coerceIn(0.60f, 0.90f)) }
+                            }
+                        )
+                    }
                 }
                 item(key = "app_theme_designer_header") {
                     Text(
@@ -342,6 +356,7 @@ fun CustomizationScreen(
                                 selected = settings.hubColorPreset == preset,
                                 isMaterial = settings.hubStyleMode == com.island.dynamic.domain.model.CrestVisualStyle.MATERIAL,
                                 pureBlack = settings.hubPureBlack,
+                                glassGlossiness = settings.hubGlassGlossiness,
                                 onClick = {
                                     viewModel.updateSettings { it.copy(hubColorPreset = preset) }
                                 },

@@ -39,7 +39,9 @@ import com.island.dynamic.domain.model.LandscapeBehavior
 import com.island.dynamic.system.cutout.CutoutDetector
 import com.island.dynamic.tools.hub.ToolHubManager
 import com.island.dynamic.ui.hub.LocalCrestPalette
+import com.island.dynamic.ui.hub.LocalIsOverlaySurface
 import com.island.dynamic.ui.hub.resolveCrestPalette
+import com.island.dynamic.ui.hub.resolveGlassMetrics
 import com.island.dynamic.ui.theme.DynamicIslandTheme
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -268,7 +270,8 @@ class OverlayWindowHost @Inject constructor(
                 val palette = remember(
                     settings.hubColorPreset,
                     settings.hubStyleMode,
-                    settings.hubPureBlack
+                    settings.hubPureBlack,
+                    settings.hubGlassGlossiness
                 ) {
                     resolveCrestPalette(settings)
                 }
@@ -323,14 +326,16 @@ class OverlayWindowHost @Inject constructor(
                 val palette = remember(
                     state.settings.hubColorPreset,
                     state.settings.hubStyleMode,
-                    state.settings.hubPureBlack
+                    state.settings.hubPureBlack,
+                    state.settings.hubGlassGlossiness
                 ) {
                     resolveCrestPalette(state.settings)
                 }
                 CompositionLocalProvider(
                     LocalContext provides localized,
                     LocalConfiguration provides localized.resources.configuration,
-                    LocalCrestPalette provides palette
+                    LocalCrestPalette provides palette,
+                    LocalIsOverlaySurface provides true
                 ) {
                     DynamicIslandTheme(palette = palette) {
                         val isCollapsedMode = state.presentationMode == IslandPresentationMode.IDLE ||
@@ -439,7 +444,8 @@ class OverlayWindowHost @Inject constructor(
         wasExpanded = isNowExpanded
 
         val target = buildIslandLayoutParams(currentWindowType, state)
-        val sig = "${target.width}_${target.height}_${target.x}_${target.y}_${target.flags}_${target.gravity}"
+        val blurSig = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) target.blurBehindRadius else 0
+        val sig = "${target.width}_${target.height}_${target.x}_${target.y}_${target.flags}_${target.gravity}_$blurSig"
         if (sig == lastAppliedSignature || !container.isAttachedToWindow) return
 
         val isShrinking = target.width < curParams.width || target.height < curParams.height
@@ -468,6 +474,9 @@ class OverlayWindowHost @Inject constructor(
         curParams.gravity = target.gravity
         curParams.flags = target.flags
         curParams.softInputMode = target.softInputMode
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            curParams.blurBehindRadius = target.blurBehindRadius
+        }
         lastAppliedSignature = sig
         runCatching { wm.updateViewLayout(container, curParams) }
     }
@@ -565,6 +574,13 @@ class OverlayWindowHost @Inject constructor(
             flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
         }
 
+        val useRealGlassBlur = state.presentationMode == IslandPresentationMode.EXPANDED_HUB &&
+            state.settings.hubColorPreset.isGlassTheme &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (useRealGlassBlur) {
+            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        }
+
         val horizontalSlack = (winW - contentWpx).coerceAtLeast(0)
         return WindowManager.LayoutParams(
             winW,
@@ -576,6 +592,13 @@ class OverlayWindowHost @Inject constructor(
             gravity = Gravity.TOP or Gravity.START
             x = (leftX - horizontalSlack / 2).coerceIn(0, (screenW - winW).coerceAtLeast(0))
             y = topY
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurBehindRadius = if (useRealGlassBlur) {
+                    resolveGlassMetrics(state.settings.hubGlassGlossiness).overlayBlurRadiusPx
+                } else {
+                    0
+                }
+            }
             softInputMode = if (needsKeyboard) {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             } else {

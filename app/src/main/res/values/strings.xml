@@ -140,7 +140,7 @@
     <string name="cust_browse_hint">Choose a category below to customize settings while watching the live preview above.</string>
     <string name="cust_cat_dimensions_sub">Idle &amp; expanded size, corner radius, cutout X/Y offset</string>
     <string name="section_app_ui_themes">App &amp; Hub UI Themes</string>
-    <string name="cust_cat_app_ui_themes_sub">8 designer UI kits + 15 palettes for the entire app &amp; floating Dynamic Island hub</string>
+    <string name="cust_cat_app_ui_themes_sub">Frosted Glass (0.6–0.9 glossiness) + 9 designer UI kits &amp; 14 palettes for App &amp; Floating Island</string>
     <string name="cust_cat_themes_sub">9 island visual styles, custom colors, gradients &amp; neon glow</string>
     <string name="section_hub_dock_styles">Hub Dock Bar Styles</string>
     <string name="cust_cat_hub_dock_sub">17 animated tool-bar designs: neon spotlight, liquid bump, magic rings &amp; cutouts</string>

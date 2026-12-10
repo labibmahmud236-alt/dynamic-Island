@@ -18,11 +18,21 @@ fun DynamicIslandTheme(
     palette: CrestPalette = resolveCrestPalette(IslandSettings()),
     content: @Composable () -> Unit
 ) {
+    val surfaceCol = if (palette.isGlass) {
+        palette.card.copy(alpha = palette.glassMetrics.inAppCardAlpha)
+    } else {
+        palette.card
+    }
+    val surfaceVarCol = if (palette.isGlass) {
+        palette.cardElevated.copy(alpha = palette.glassMetrics.inAppCardAlpha)
+    } else {
+        palette.cardElevated
+    }
     val colorScheme = if (palette.isLight) {
         lightColorScheme(
             primary = palette.activePillBg,
             onPrimary = palette.activePillFg,
-            primaryContainer = palette.cardElevated,
+            primaryContainer = surfaceVarCol,
             onPrimaryContainer = palette.textPrimary,
             secondary = palette.toggleGreen,
             onSecondary = Color.White,
@@ -32,15 +42,15 @@ fun DynamicIslandTheme(
             onTertiary = Color.White,
             background = palette.bg,
             onBackground = palette.textPrimary,
-            surface = palette.card,
+            surface = surfaceCol,
             onSurface = palette.textPrimary,
-            surfaceVariant = palette.cardElevated,
+            surfaceVariant = surfaceVarCol,
             onSurfaceVariant = palette.textSecondary,
             surfaceContainerLowest = palette.bg,
-            surfaceContainerLow = palette.card,
-            surfaceContainer = palette.card,
-            surfaceContainerHigh = palette.cardElevated,
-            surfaceContainerHighest = palette.cardElevated,
+            surfaceContainerLow = surfaceCol,
+            surfaceContainer = surfaceCol,
+            surfaceContainerHigh = surfaceVarCol,
+            surfaceContainerHighest = surfaceVarCol,
             outline = palette.border,
             outlineVariant = palette.border.copy(alpha = 0.5f),
             error = palette.accentRed,
@@ -50,7 +60,7 @@ fun DynamicIslandTheme(
         darkColorScheme(
             primary = palette.activePillBg,
             onPrimary = palette.activePillFg,
-            primaryContainer = palette.cardElevated,
+            primaryContainer = surfaceVarCol,
             onPrimaryContainer = palette.textPrimary,
             secondary = palette.toggleGreen,
             onSecondary = Color(0xFF0A1F16),
@@ -60,15 +70,15 @@ fun DynamicIslandTheme(
             onTertiary = Color(0xFF0A1926),
             background = palette.bg,
             onBackground = palette.textPrimary,
-            surface = palette.card,
+            surface = surfaceCol,
             onSurface = palette.textPrimary,
-            surfaceVariant = palette.cardElevated,
+            surfaceVariant = surfaceVarCol,
             onSurfaceVariant = palette.textSecondary,
             surfaceContainerLowest = palette.bg,
-            surfaceContainerLow = palette.card,
-            surfaceContainer = palette.card,
-            surfaceContainerHigh = palette.cardElevated,
-            surfaceContainerHighest = palette.cardElevated,
+            surfaceContainerLow = surfaceCol,
+            surfaceContainer = surfaceCol,
+            surfaceContainerHigh = surfaceVarCol,
+            surfaceContainerHighest = surfaceVarCol,
             outline = palette.border,
             outlineVariant = palette.border.copy(alpha = 0.55f),
             error = palette.accentRed,

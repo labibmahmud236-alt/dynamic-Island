@@ -64,6 +64,7 @@ import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.system.update.getAppUpdateManager
 import com.island.dynamic.ui.components.AppUpdateModal
 import com.island.dynamic.ui.hub.ExpandedToolHubPanel
+import com.island.dynamic.ui.hub.GlassStudioBackdrop
 import com.island.dynamic.ui.hub.LocalCrestPalette
 import com.island.dynamic.ui.hub.resolveCrestPalette
 import com.island.dynamic.ui.screens.AppsAndFiltersScreen
@@ -168,7 +169,8 @@ private fun DynamicIslandRoot(
     val palette = remember(
         uiState.settings.hubColorPreset,
         uiState.settings.hubStyleMode,
-        uiState.settings.hubPureBlack
+        uiState.settings.hubPureBlack,
+        uiState.settings.hubGlassGlossiness
     ) {
         resolveCrestPalette(uiState.settings)
     }
@@ -303,42 +305,59 @@ private fun DynamicIslandRoot(
                     }
                 )
             } else {
-                Scaffold(
-                    containerColor = palette.bg,
-                    contentColor = palette.textPrimary,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HorizontalDivider(thickness = 1.dp, color = palette.border.copy(alpha = 0.55f))
-                            NavigationBar(
-                                containerColor = palette.card,
-                                contentColor = palette.textPrimary
-                            ) {
-                                AppTab.entries.forEach { tab ->
-                                    NavigationBarItem(
-                                        selected = currentTab == tab,
-                                        onClick = { currentTab = tab },
-                                        icon = { Icon(tab.icon, contentDescription = null) },
-                                        label = { Text(stringResource(tab.labelRes), fontSize = 10.sp, maxLines = 1) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = palette.activePillFg,
-                                            selectedTextColor = if (palette.isLight) palette.textPrimary else palette.activePillBg,
-                                            indicatorColor = palette.activePillBg,
-                                            unselectedIconColor = palette.textSecondary,
-                                            unselectedTextColor = palette.textSecondary
+                val navSurfaceColor = if (palette.isGlass) {
+                    palette.card.copy(alpha = palette.glassMetrics.inAppCardAlpha)
+                } else {
+                    palette.card
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (palette.isGlass) {
+                        GlassStudioBackdrop(palette = palette)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(palette.ambientBackgroundBrush())
+                        )
+                    }
+                    Scaffold(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        contentColor = palette.textPrimary,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = palette.border.copy(alpha = if (palette.isGlass) palette.glassMetrics.rimHighlightAlpha * 0.65f else 0.55f)
+                                )
+                                NavigationBar(
+                                    containerColor = navSurfaceColor,
+                                    contentColor = palette.textPrimary
+                                ) {
+                                    AppTab.entries.forEach { tab ->
+                                        NavigationBarItem(
+                                            selected = currentTab == tab,
+                                            onClick = { currentTab = tab },
+                                            icon = { Icon(tab.icon, contentDescription = null) },
+                                            label = { Text(stringResource(tab.labelRes), fontSize = 10.sp, maxLines = 1) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = palette.activePillFg,
+                                                selectedTextColor = if (palette.isLight) palette.textPrimary else palette.activePillBg,
+                                                indicatorColor = palette.activePillBg,
+                                                unselectedIconColor = palette.textSecondary,
+                                                unselectedTextColor = palette.textSecondary
+                                            )
                                         )
-                                    )
+                                    }
                                 }
                             }
                         }
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(palette.ambientBackgroundBrush())
-                            .padding(innerPadding)
-                    ) {
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
                         when (currentTab) {
                             AppTab.HOME -> DashboardScreen(
                                 uiState = uiState,
@@ -380,7 +399,7 @@ private fun DynamicIslandRoot(
                                 TabRow(
                                     selectedTabIndex = settingsSubTab,
                                     modifier = Modifier.fillMaxWidth(),
-                                    containerColor = palette.card,
+                                    containerColor = navSurfaceColor,
                                     contentColor = if (palette.isLight) palette.textPrimary else palette.activePillBg,
                                     indicator = { tabPositions ->
                                         if (settingsSubTab < tabPositions.size) {
@@ -437,6 +456,7 @@ private fun DynamicIslandRoot(
                             }
                         }
                     }
+                }
                 }
             }
 

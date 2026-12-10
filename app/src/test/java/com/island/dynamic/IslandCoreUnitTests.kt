@@ -34,6 +34,7 @@ import com.island.dynamic.tools.music.MusicTrack
 import com.island.dynamic.tools.music.MusicUrlParser
 import com.island.dynamic.tools.music.YtMusicClient
 import com.island.dynamic.ui.hub.resolveCrestPalette
+import com.island.dynamic.ui.hub.resolveGlassMetrics
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONObject
@@ -816,12 +817,13 @@ class IslandCoreUnitTests {
     }
 
     @Test
-    fun `designer ui kit themes include all 8 new kits plus crest slate and resolve distinct palettes`() {
-        assertEquals(9, CrestColorPreset.designerKits.size)
-        assertEquals(23, CrestColorPreset.entries.size)
+    fun `designer ui kit themes include frosted glass plus 8 kits and crest slate with distinct palettes`() {
+        assertEquals(10, CrestColorPreset.designerKits.size)
+        assertEquals(24, CrestColorPreset.entries.size)
 
         val expectedKits = listOf(
             CrestColorPreset.CREST_SLATE,
+            CrestColorPreset.FROSTED_GLASS,
             CrestColorPreset.BLUSH_CLAY,
             CrestColorPreset.NORDIC_SLATE,
             CrestColorPreset.LIQUID_GLASS,
@@ -835,10 +837,11 @@ class IslandCoreUnitTests {
 
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         CrestColorPreset.entries.forEach { preset ->
-            val settings = IslandSettings(hubColorPreset = preset)
+            val settings = IslandSettings(hubColorPreset = preset, hubGlassGlossiness = 0.80f)
             val encoded = json.encodeToString(IslandSettings.serializer(), settings)
             val decoded = json.decodeFromString(IslandSettings.serializer(), encoded)
             assertEquals(preset, decoded.hubColorPreset)
+            assertEquals(0.80f, decoded.hubGlassGlossiness, 0.001f)
 
             val resolved = resolveCrestPalette(settings)
             assertEquals(preset.isLight, resolved.isLight)
@@ -848,10 +851,41 @@ class IslandCoreUnitTests {
         }
 
         // Verify signature surface styles for key designer kits
+        assertEquals(CrestSurfaceStyle.FROSTED_GLASS, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.FROSTED_GLASS)).surfaceStyle)
+        assertTrue(CrestColorPreset.FROSTED_GLASS.isGlassTheme)
+        assertTrue(CrestColorPreset.LIQUID_GLASS.isGlassTheme)
+        assertFalse(CrestColorPreset.BLUSH_CLAY.isGlassTheme)
         assertEquals(CrestSurfaceStyle.NEUMORPHIC_SOFT, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.BLUSH_CLAY)).surfaceStyle)
         assertEquals(CrestSurfaceStyle.WIREFRAME_MATTE, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.NORDIC_SLATE)).surfaceStyle)
         assertEquals(CrestSurfaceStyle.LIQUID_GLASS, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.LIQUID_GLASS)).surfaceStyle)
         assertEquals(CrestSurfaceStyle.CYBER_GLOW, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.CORAL_OS)).surfaceStyle)
         assertEquals(CrestSurfaceStyle.BOTANICAL_SOFT, resolveCrestPalette(IslandSettings(hubColorPreset = CrestColorPreset.CALM_FOREST)).surfaceStyle)
+    }
+
+    @Test
+    fun `glass glossiness metrics smoothly transition across 0_6 0_7 0_8 and 0_9`() {
+        val g6 = resolveGlassMetrics(0.60f)
+        val g7 = resolveGlassMetrics(0.70f)
+        val g8 = resolveGlassMetrics(0.80f)
+        val g9 = resolveGlassMetrics(0.90f)
+
+        // Higher glossiness => clearer glass (lower blur & opacity, higher specular rim shine)
+        assertTrue(g6.overlayBlurRadiusPx > g7.overlayBlurRadiusPx)
+        assertTrue(g7.overlayBlurRadiusPx > g8.overlayBlurRadiusPx)
+        assertTrue(g8.overlayBlurRadiusPx > g9.overlayBlurRadiusPx)
+
+        assertTrue(g6.backdropBlurDp > g7.backdropBlurDp)
+        assertTrue(g7.backdropBlurDp > g8.backdropBlurDp)
+        assertTrue(g8.backdropBlurDp > g9.backdropBlurDp)
+
+        assertTrue(g6.overlayBgAlpha > g7.overlayBgAlpha)
+        assertTrue(g7.overlayBgAlpha > g8.overlayBgAlpha)
+        assertTrue(g8.overlayBgAlpha > g9.overlayBgAlpha)
+
+        assertTrue(g6.rimHighlightAlpha < g9.rimHighlightAlpha)
+
+        // Clamping safety out of bounds
+        assertEquals(0.60f, resolveGlassMetrics(0.10f).glossiness, 0.001f)
+        assertEquals(0.90f, resolveGlassMetrics(1.50f).glossiness, 0.001f)
     }
 }
