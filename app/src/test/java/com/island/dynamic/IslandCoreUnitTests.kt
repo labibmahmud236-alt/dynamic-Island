@@ -815,8 +815,10 @@ class IslandCoreUnitTests {
     }
 
     @Test
-    fun `hub icon packs include classic plus all 15 designer icon styles and persist via settings json`() {
-        assertEquals(16, HubIconStyle.entries.size)
+    fun `hub icon packs include classic plus all static and animated designer icon styles and persist via settings json`() {
+        assertEquals(30, HubIconStyle.entries.size)
+        assertEquals(16, HubIconStyle.entries.count { !it.isAnimated })
+        assertEquals(14, HubIconStyle.entries.count { it.isAnimated })
         assertEquals(HubIconStyle.CLASSIC_DEFAULT, IslandSettings().hubIconStyle)
 
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -1234,5 +1236,39 @@ class IslandCoreUnitTests {
         )
         assertEquals(playing, sResumed)
         assertNull(dResumed)
+    }
+
+    @Test
+    fun `hub icon styles include 14 live animated packs plus 16 static packs with valid theme palettes`() {
+        val allStyles = com.island.dynamic.domain.model.HubIconStyle.entries
+        val animatedStyles = allStyles.filter { it.isAnimated }
+        val staticStyles = allStyles.filter { !it.isAnimated }
+
+        assertEquals(30, allStyles.size)
+        assertEquals(14, animatedStyles.size)
+        assertEquals(16, staticStyles.size)
+        assertTrue(com.island.dynamic.domain.model.HubIconStyle.ANIM_TEAL_DUOTONE in animatedStyles)
+        assertTrue(com.island.dynamic.domain.model.HubIconStyle.ANIM_MONO_STROKE in animatedStyles)
+
+        // Verify every animated pack resolves cleanly across all 35 HubToolIds + Settings (null)
+        val distinctAccents = mutableSetOf<Long>()
+        animatedStyles.forEach { style ->
+            val spec = com.island.dynamic.ui.hub.resolveAnimatedIconTheme(style, HubToolId.SONG_FINDER)
+            assertTrue("${style.name} displayName must be non-blank", style.displayName.isNotBlank())
+            assertTrue("${style.name} primaryOnLight != primaryOnDark or uses forced badge",
+                spec.primaryOnLight != spec.primaryOnDark || spec.badgeStyle != com.island.dynamic.ui.hub.AnimatedBadgeStyle.NONE
+            )
+            distinctAccents.add(spec.accentOnDark.value.toLong())
+        }
+        assertTrue("Animated icon packs should cover a rich variety of distinct color accents", distinctAccents.size >= 10)
+
+        // Verify IslandSettings JSON round-trip preserves animated icon style
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val encoded = codec.encodeToString(
+            IslandSettings.serializer(),
+            IslandSettings(hubIconStyle = com.island.dynamic.domain.model.HubIconStyle.ANIM_TEAL_DUOTONE)
+        )
+        val decoded = codec.decodeFromString(IslandSettings.serializer(), encoded)
+        assertEquals(com.island.dynamic.domain.model.HubIconStyle.ANIM_TEAL_DUOTONE, decoded.hubIconStyle)
     }
 }

@@ -179,11 +179,31 @@ fun HubStyledIcon(
     }
 
     val scale by animateFloatAsState(
-        targetValue = if (isSelected) 1.09f else 0.94f,
+        targetValue = if (isSelected) 1.08f else 0.94f,
         animationSpec = if (reducedMotion) tween(60) else spring(dampingRatio = 0.65f, stiffness = 460f),
         label = "styled_ic_scale"
     )
     val contentAlpha = if (isSelected) 1f else 0.88f
+
+    if (iconStyle.isAnimated) {
+        Box(
+            modifier = modifier
+                .size(size)
+                .scale(scale)
+                .alpha(contentAlpha),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedHubIcon(
+                tool = tool,
+                iconStyle = iconStyle,
+                isSelected = isSelected,
+                barIsLight = barIsLight,
+                size = size,
+                reducedMotion = reducedMotion
+            )
+        }
+        return
+    }
 
     Box(
         modifier = modifier
@@ -898,6 +918,8 @@ fun HubStyledIcon(
                         .offset(x = 0.6.dp, y = (-0.5).dp)
                 )
             }
+
+            else -> Unit
         }
     }
 }
@@ -946,7 +968,8 @@ private val ICON_GALLERY_SAMPLES = listOf(
 )
 
 /**
- * Visual gallery card showing 6 real rendered icons for each of the 16 Hub Icon Packs.
+ * Visual gallery card showing 6 real rendered icons (with live 60 FPS motion for animated packs)
+ * for each of the 30 Hub Icon Packs.
  */
 @Composable
 fun HubIconStylePreviewCard(
@@ -956,19 +979,23 @@ fun HubIconStylePreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val previewBg = when (iconStyle) {
-        HubIconStyle.WHITE_DISC_LINE,
-        HubIconStyle.PASTEL_FIGMA_GLASS,
-        HubIconStyle.ALABASTER_NEUMORPHIC,
-        HubIconStyle.DREAMY_BLOOM_GLASS,
-        HubIconStyle.TANGERINE_SPLIT_LINE,
-        HubIconStyle.MINT_SPLIT_LINE -> Color(0xFFF3F5F9)
-        HubIconStyle.RAINBOW_NEON_SPARK,
-        HubIconStyle.DARK_NEON_SPOT,
-        HubIconStyle.DARK_GRADIENT_RIM -> Color(0xFF0A0B0F)
-        else -> Color(0xFF1A1D24)
+    val previewBg = if (iconStyle.isAnimated) {
+        resolveAnimatedIconTheme(iconStyle, null).previewBg
+    } else {
+        when (iconStyle) {
+            HubIconStyle.WHITE_DISC_LINE,
+            HubIconStyle.PASTEL_FIGMA_GLASS,
+            HubIconStyle.ALABASTER_NEUMORPHIC,
+            HubIconStyle.DREAMY_BLOOM_GLASS,
+            HubIconStyle.TANGERINE_SPLIT_LINE,
+            HubIconStyle.MINT_SPLIT_LINE -> Color(0xFFF3F5F9)
+            HubIconStyle.RAINBOW_NEON_SPARK,
+            HubIconStyle.DARK_NEON_SPOT,
+            HubIconStyle.DARK_GRADIENT_RIM -> Color(0xFF0A0B0F)
+            else -> Color(0xFF1A1D24)
+        }
     }
-    val previewBarIsLight = previewBg == Color(0xFFF3F5F9)
+    val previewBarIsLight = previewBg.red * 0.299f + previewBg.green * 0.587f + previewBg.blue * 0.114f > 0.62f
 
     Column(
         modifier = modifier
@@ -990,12 +1017,31 @@ fun HubIconStylePreviewCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = iconStyle.displayName,
-                    color = if (selected) palette.activePillBg else palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = iconStyle.displayName,
+                        color = if (selected) palette.activePillBg else palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (iconStyle.isAnimated) {
+                        Text(
+                            text = "LIVE",
+                            color = palette.toggleGreen,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.toggleGreen.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
                 Text(
                     text = iconStyle.tagline,
                     color = palette.textSecondary,
@@ -1029,25 +1075,27 @@ fun HubIconStylePreviewCard(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(previewBg)
-                .border(1.dp, palette.border.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ICON_GALLERY_SAMPLES.forEachIndexed { idx, sampleTool ->
-                HubStyledIcon(
-                    tool = sampleTool,
-                    iconStyle = iconStyle,
-                    fallbackTint = if (idx == 1) palette.activePillBg else palette.textSecondary,
-                    isSelected = idx == 1,
-                    barIsLight = previewBarIsLight,
-                    size = 26.dp
-                )
+        ProvideHubIconAnimationClock(enabled = iconStyle.isAnimated) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(previewBg)
+                    .border(1.dp, palette.border.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ICON_GALLERY_SAMPLES.forEachIndexed { idx, sampleTool ->
+                    HubStyledIcon(
+                        tool = sampleTool,
+                        iconStyle = iconStyle,
+                        fallbackTint = if (idx == 1) palette.activePillBg else palette.textSecondary,
+                        isSelected = idx == 1,
+                        barIsLight = previewBarIsLight,
+                        size = 26.dp
+                    )
+                }
             }
         }
     }

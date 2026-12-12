@@ -404,7 +404,8 @@ enum class HubDockStyle(
 @Serializable
 enum class HubIconStyle(
     val displayName: String,
-    val tagline: String
+    val tagline: String,
+    val isAnimated: Boolean = false
 ) {
     CLASSIC_DEFAULT("Classic Vector", "Clean adaptive icons matching your active dock bar"),
     AMBER_GLASS("Amber Glass", "Warm golden core overlapped by frosted silver glass"),
@@ -421,7 +422,23 @@ enum class HubIconStyle(
     TANGERINE_SPLIT_LINE("Tangerine Duotone", "Bold geometric frame fused with warm orange gradient"),
     DARK_SLATE_BADGE("Dark Slate Indigo", "Layered dark-slate badge with indigo tint & pink dot"),
     COBALT_FROSTED_3D("Cobalt Frosted 3D", "Dreamy 3D periwinkle-violet-aqua frosted acrylic glass"),
-    MINT_SPLIT_LINE("Mint Duotone", "Bold geometric frame fused with vibrant mint-lime fill")
+    MINT_SPLIT_LINE("Mint Duotone", "Bold geometric frame fused with vibrant mint-lime fill"),
+
+    // 14 Live Procedural Animated Icon Packs (inspired by Lordicon Duotone & UI Action Monochrome Stroke)
+    ANIM_TEAL_DUOTONE("Animated Teal Duotone", "Crisp slate & living teal duotone kinetic icons", isAnimated = true),
+    ANIM_MONO_STROKE("Animated Pure Stroke", "Minimal monochrome UI-action stroke morphing & sweeping arcs", isAnimated = true),
+    ANIM_CRIMSON_PULSE("Animated Ruby Pulse", "Sharp ink strokes fused with glowing ruby-crimson motion", isAnimated = true),
+    ANIM_CYBER_CYAN("Animated Cyber Cyan", "Electric cyan & sky-blue glowing neon animated vectors", isAnimated = true),
+    ANIM_SOLAR_AMBER("Animated Solar Amber", "Warm molten gold & amber kinetic duotone icons", isAnimated = true),
+    ANIM_VIOLET_ORBIT("Animated Violet Orbit", "Vivid electric indigo & neon violet animated icons", isAnimated = true),
+    ANIM_EMERALD_MATRIX("Animated Emerald Pulse", "Vibrant emerald & neon mint living motion strokes", isAnimated = true),
+    ANIM_ROSE_QUARTZ("Animated Rose Bloom", "Soft rose-pink & coral glowing duotone animation", isAnimated = true),
+    ANIM_RAINBOW_PRISM("Animated Rainbow Prism", "Per-tool multi-color animated duotone — every tool in its own hue", isAnimated = true),
+    ANIM_GLASS_BADGE("Animated Frosted Tile", "Live animated duotone icons inside translucent glass tiles", isAnimated = true),
+    ANIM_NEON_CAPSULE("Animated Neon Capsule", "Obsidian dark capsules lit by glowing animated neon strokes", isAnimated = true),
+    ANIM_OCEAN_WAVE("Animated Ocean Azure", "Sapphire blue & turquoise seafoam fluid animated vectors", isAnimated = true),
+    ANIM_SAKURA_PASTEL("Animated Sakura Pastel", "Airy cherry-blossom & lavender animated pastel badge icons", isAnimated = true),
+    ANIM_CHAMPAGNE_LUXE("Animated Champagne Gold", "Crest signature warm champagne & brushed gold kinetic icons", isAnimated = true)
 }
 
 @Serializable

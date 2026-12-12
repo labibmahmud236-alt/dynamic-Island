@@ -136,6 +136,7 @@ fun CustomizationScreen(
     val settings = uiState.settings
 
     var currentPage by rememberSaveable { mutableStateOf(CustomizePage.HOME) }
+    var iconPackFilter by rememberSaveable { mutableStateOf(0) } // 0=All, 1=Animated, 2=Static
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var appPickerTarget by remember { mutableStateOf<String?>(null) } // "doubleTap" or "shortcut"
@@ -608,8 +609,11 @@ fun CustomizationScreen(
                 item(key = "dock_bottom_pad") { Spacer(Modifier.height(14.dp)) }
             }
 
-            // Hub Icon Packs (16 selectable designer icon styles — works with every dock bar style!)
+            // Hub Icon Packs (30 selectable icon styles: 14 Live Animated + 16 Static Designer Packs!)
             if (currentPage == CustomizePage.HUB_ICON_STYLE) {
+                val allPacks = HubIconStyle.entries
+                val animatedCount = allPacks.count { it.isAnimated }
+                val staticCount = allPacks.size - animatedCount
                 item(key = "icon_playground") {
                     HubDockStyleLivePlayground(
                         style = settings.hubDockStyle,
@@ -617,15 +621,39 @@ fun CustomizationScreen(
                         palette = hubPalette
                     )
                 }
+                item(key = "icon_filter_row") {
+                    val filterOptions = listOf(
+                        0 to "All (${allPacks.size})",
+                        1 to "Animated ($animatedCount)",
+                        2 to "Static ($staticCount)"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        filterOptions.forEach { (idx, label) ->
+                            FilterChip(
+                                selected = iconPackFilter == idx,
+                                onClick = { iconPackFilter = idx },
+                                label = { Text(label, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                }
                 item(key = "icon_gallery_header") {
                     Text(
-                        text = "Choose Hub Icon Pack (${HubIconStyle.entries.size} Styles) — keeps your active Dock Bar & animation intact while styling all Hub tool icons",
+                        text = "Choose from ${allPacks.size} Hub Icon Packs ($animatedCount Live Animated + $staticCount Static) — mixes cleanly with every Dock Bar design",
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
                     )
                 }
-                items(HubIconStyle.entries, key = { it.name }) { iconPack ->
+                val visibleIconPacks = when (iconPackFilter) {
+                    1 -> allPacks.filter { it.isAnimated }
+                    2 -> allPacks.filter { !it.isAnimated }
+                    else -> allPacks.filter { it.isAnimated } + allPacks.filter { !it.isAnimated }
+                }
+                items(visibleIconPacks, key = { it.name }) { iconPack ->
                     HubIconStylePreviewCard(
                         iconStyle = iconPack,
                         selected = settings.hubIconStyle == iconPack,

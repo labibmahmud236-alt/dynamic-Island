@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.15` (`versionCode = 16`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.16` (`versionCode = 17`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (40/40 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (41/41 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 33 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 34 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -61,7 +61,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 ### Domain Models (`domain/model/`)
 - `IslandSettings.kt` — `@Serializable` master settings model (dimensions, cutout offsets, themes, dock/icon styles, glossiness, gestures, `opensOn`, status bar prefs, language, `settingsRevision = 4`).
 - `IslandState.kt` — `IslandUiState`, `IslandPresentationMode` (`IDLE`, `COMPACT_ACTIVITY`, `BANNER`, `EXPANDED_ACTIVITY`, `EXPANDED_QUICK_CONTROLS`, `NOTIFICATION_CENTER`, `EXPANDED_HUB`), `LiveActivityItem`, `StatusBarUiState`, `CutoutGeometry`, `isAccessibilityActive`, `isAboveStatusBarOverlay`.
-- `HubModels.kt` — `HubToolId` enum (all 35 tools + `defaultEnabled`), `WizardPreset`, `HubDockStyle` (17 bars), `HubIconStyle` (16 icon packs), `CrestColorPreset` (24 UI themes), `CrestVisualStyle`, `CrestSurfaceStyle`, `HubOverlayAction`, tool state models.
+- `HubModels.kt` — `HubToolId` enum (all 35 tools + `defaultEnabled`), `WizardPreset`, `HubDockStyle` (17 bars), `HubIconStyle` (30 icon packs: 14 Live Animated + 16 Static), `CrestColorPreset` (24 UI themes), `CrestVisualStyle`, `CrestSurfaceStyle`, `HubOverlayAction`, tool state models.
 - `AppRule.kt` — Per-app notification/island override rules.
 
 ### Data & State (`data/`, `di/`, `core/`)
@@ -107,7 +107,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/hub/CrestThemeTokens.kt` — `resolveCrestPalette()`, `resolveGlassMetrics(glossiness)`, `GlassStudioBackdrop`, `LocalCrestPalette`, `LocalIsOverlaySurface`. Defines all 24 UI themes (10 Designer UI Kits incl. `Frosted Glass` 0.60–0.90 + 14 Developer Palettes).
 - `ui/hub/AppThemeGallery.kt` — `Customize → App & Hub UI Themes` studio + `GlassGlossinessControlCard` (`0.60–0.90` timeline scrubber).
 - `ui/hub/ExpandedToolHubPanel.kt` — Floating & in-app Tool-Hub shell (header, search, profile switcher, pin toggle, active tool router, bottom dock).
-- `ui/hub/HubDockNavBar.kt` & `HubStyledIcon.kt` — 17 animated bottom dock bar styles × 16 icon packs (272 combinations).
+- `ui/hub/HubDockNavBar.kt`, `HubStyledIcon.kt` & `AnimatedHubIcons.kt` — 17 animated bottom dock bar styles × 30 icon packs (14 Live Procedural Animated + 16 Static = 510 combinations), with clipped interior indicators, seamless right Settings cap join, and 36 bespoke Canvas animated icons.
 - `ui/hub/tools/` — UI tabs for all 35 tools (`MediaAndSystemTabs.kt`, `OnlineMusicTab.kt`, `SongFinderTab.kt`, `FilesConverterTab.kt`, `VideoDownloaderTab.kt`, `ProductivityTabs.kt`, `AiAndInfoTabs.kt`, `SmallUtilityTabs.kt`).
 - `ui/screens/` — `DashboardScreen.kt` (live preview, Above-Status-Bar Accessibility recovery banner, service & custom status bar toggles, permission health, sandbox, app updater card), `CustomizationScreen.kt`, `AppsAndFiltersScreen.kt`, `SettingsHubScreen.kt`, `HistoryAndAdvancedScreen.kt`, `OnboardingScreen.kt`.
 - `ui/wizard/FirstRunWizardScreen.kt` — 5-page first-run Crest Setup Wizard.
@@ -115,7 +115,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (33 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention).
+- `IslandCoreUnitTests.kt` (34 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---
