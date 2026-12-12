@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Inbox
@@ -361,6 +362,7 @@ fun toolIconFor(tool: HubToolId): ImageVector = when (tool) {
     HubToolId.OVERVIEW -> Icons.Rounded.Dashboard
     HubToolId.NOW_PLAYING -> Icons.Rounded.MusicNote
     HubToolId.MUSIC_STREAMER -> Icons.Rounded.Headphones
+    HubToolId.SONG_FINDER -> Icons.Rounded.GraphicEq
     HubToolId.FILES_CONVERTER -> Icons.Rounded.FolderOpen
     HubToolId.VIDEO_DOWNLOADER -> Icons.Rounded.Download
     HubToolId.TIMER -> Icons.Rounded.Alarm

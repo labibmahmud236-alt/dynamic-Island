@@ -47,6 +47,7 @@ class SettingsDataStore @Inject constructor(
         val HAS_SAVED_BLACKLIST_BACKUP = booleanPreferencesKey("has_saved_blacklist_backup")
         val DOWNLOADER_TOOL_AUTO_ADDED = booleanPreferencesKey("downloader_tool_auto_added")
         val MUSIC_STREAMER_TOOL_AUTO_ADDED = booleanPreferencesKey("music_streamer_tool_auto_added")
+        val SONG_FINDER_TOOL_AUTO_ADDED = booleanPreferencesKey("song_finder_tool_auto_added")
     }
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -104,6 +105,7 @@ class SettingsDataStore @Inject constructor(
                 val raw = prefs[Keys.SETTINGS_JSON]
                 val downloaderAddedFlag = prefs[Keys.DOWNLOADER_TOOL_AUTO_ADDED] == true
                 val musicAddedFlag = prefs[Keys.MUSIC_STREAMER_TOOL_AUTO_ADDED] == true
+                val songFinderAddedFlag = prefs[Keys.SONG_FINDER_TOOL_AUTO_ADDED] == true
                 val hadExistingSettingsOnDisk = !raw.isNullOrBlank()
                 val (migratedBase, changed) = if (!hadExistingSettingsOnDisk) {
                     val syncDone = isSetupCompletedSync()
@@ -132,12 +134,18 @@ class SettingsDataStore @Inject constructor(
                 }
                 val needsDownloaderAutoAdd = !downloaderAddedFlag && HubToolId.VIDEO_DOWNLOADER !in withSetupPreserved.enabledToolsOrder
                 val needsMusicAutoAdd = !musicAddedFlag && HubToolId.MUSIC_STREAMER !in withSetupPreserved.enabledToolsOrder
-                val finalMigrated = if (needsDownloaderAutoAdd || needsMusicAutoAdd) {
+                val needsSongFinderAutoAdd = !songFinderAddedFlag && HubToolId.SONG_FINDER !in withSetupPreserved.enabledToolsOrder
+                val finalMigrated = if (needsDownloaderAutoAdd || needsMusicAutoAdd || needsSongFinderAutoAdd) {
                     val currentList = withSetupPreserved.enabledToolsOrder.toMutableList()
                     if (needsMusicAutoAdd) {
                         val npIdx = currentList.indexOf(HubToolId.NOW_PLAYING)
                         if (npIdx >= 0) currentList.add(npIdx + 1, HubToolId.MUSIC_STREAMER)
                         else currentList.add(HubToolId.MUSIC_STREAMER)
+                    }
+                    if (needsSongFinderAutoAdd) {
+                        val musicIdx = currentList.indexOf(HubToolId.MUSIC_STREAMER)
+                        if (musicIdx >= 0) currentList.add(musicIdx + 1, HubToolId.SONG_FINDER)
+                        else currentList.add(HubToolId.SONG_FINDER)
                     }
                     if (needsDownloaderAutoAdd) {
                         val filesIdx = currentList.indexOf(HubToolId.FILES_CONVERTER)
@@ -150,12 +158,13 @@ class SettingsDataStore @Inject constructor(
                 }
                 _settingsFlow.value = finalMigrated
                 loadedFromDisk = true
-                if (changed || withSetupPreserved != migratedBase || needsDownloaderAutoAdd || needsMusicAutoAdd || !downloaderAddedFlag || !musicAddedFlag) {
+                if (changed || withSetupPreserved != migratedBase || needsDownloaderAutoAdd || needsMusicAutoAdd || needsSongFinderAutoAdd || !downloaderAddedFlag || !musicAddedFlag || !songFinderAddedFlag) {
                     runCatching {
                         persistNow(finalMigrated)
                         context.islandPreferencesDataStore.edit {
                             it[Keys.DOWNLOADER_TOOL_AUTO_ADDED] = true
                             it[Keys.MUSIC_STREAMER_TOOL_AUTO_ADDED] = true
+                            it[Keys.SONG_FINDER_TOOL_AUTO_ADDED] = true
                         }
                     }
                 }

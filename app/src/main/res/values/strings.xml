@@ -166,4 +166,26 @@
     <string name="a11y_banner_paused_title">Accessibility Paused by System / Update</string>
     <string name="a11y_banner_paused_desc">Android/MIUI paused Dynamic Island Accessibility Service after an update. Open Accessibility Settings and toggle Dynamic Island OFF then ON once so it floats ABOVE the Status Bar again.</string>
     <string name="a11y_banner_cta">Open Accessibility Settings</string>
+    <string name="song_finder_title">Song &amp; Gojol Finder</string>
+    <string name="song_finder_subtitle_idle">Tap to recognize nearby music</string>
+    <string name="song_finder_listening_badge">Listening %1$ds</string>
+    <string name="song_finder_matching_badge">Matching…</string>
+    <string name="song_finder_found_count">saved</string>
+    <string name="song_finder_tap_to_identify">Tap to Listen (Song / Gojol)</string>
+    <string name="song_finder_listening_hint">Listening to nearby audio…</string>
+    <string name="song_finder_matching_hint">Identifying song or gojol…</string>
+    <string name="song_finder_tap_to_stop">Tap the orb again to stop listening</string>
+    <string name="song_finder_desc_hint">Hears songs &amp; gojols playing nearby, then lets you Play Online or Download</string>
+    <string name="song_finder_fetching_stream">Finding playable stream &amp; download link…</string>
+    <string name="song_finder_play_btn">Play</string>
+    <string name="song_finder_pause_btn">Pause</string>
+    <string name="song_finder_mp3_btn">MP3</string>
+    <string name="song_finder_video_btn">Video</string>
+    <string name="song_finder_open_music_player">Open in Full Island Music Player</string>
+    <string name="song_finder_other_versions">Other matching versions</string>
+    <string name="song_finder_lyrics_title">Or search by heard lyrics / Bangla Gojol line</string>
+    <string name="song_finder_lyrics_placeholder">Type a line from the song or gojol…</string>
+    <string name="song_finder_search_btn">Find</string>
+    <string name="song_finder_recent_title">Recent Recognitions</string>
+    <string name="song_finder_clear">Clear</string>
 </resources>

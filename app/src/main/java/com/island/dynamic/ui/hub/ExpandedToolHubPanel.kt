@@ -76,6 +76,7 @@ import com.island.dynamic.ui.hub.tools.PrompterToolTab
 import com.island.dynamic.ui.hub.tools.RecorderToolTab
 import com.island.dynamic.ui.hub.tools.ScreenTimeToolTab
 import com.island.dynamic.ui.hub.tools.ShelfToolTab
+import com.island.dynamic.ui.hub.tools.SongFinderTab
 import com.island.dynamic.ui.hub.tools.TimerToolTab
 import com.island.dynamic.ui.hub.tools.TodosToolTab
 import com.island.dynamic.ui.hub.tools.TranslateToolTab
@@ -258,6 +259,7 @@ fun ExpandedToolHubPanel(
                         HubToolId.OVERVIEW -> OverviewToolTab(hub, uiState, isPinned, onTogglePin, onSelectTool, onOpenSettings, onCollapse)
                         HubToolId.NOW_PLAYING -> NowPlayingToolTab(hub, uiState, isPinned, onTogglePin, onOpenSettings, onCollapse)
                         HubToolId.MUSIC_STREAMER -> OnlineMusicTab(hub, isPinned, onTogglePin, onSelectTool, onOpenSettings, onCollapse)
+                        HubToolId.SONG_FINDER -> SongFinderTab(hub, isPinned, onTogglePin, onSelectTool, onOpenSettings, onCollapse)
                         HubToolId.FILES_CONVERTER -> FilesConverterTab(hub, uiState.settings.converterOutputFolderUri, isPinned, onTogglePin, onOpenSettings, onCollapse)
                         HubToolId.VIDEO_DOWNLOADER -> VideoDownloaderTab(hub, isPinned, onTogglePin, onSelectTool, onOpenSettings, onCollapse)
                         HubToolId.TIMER -> TimerToolTab(hub, uiState, isPinned, onTogglePin, onOpenSettings, onCollapse)

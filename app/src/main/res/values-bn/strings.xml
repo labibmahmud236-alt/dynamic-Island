@@ -166,4 +166,26 @@
     <string name="a11y_banner_paused_title">আপডেটের পর Accessibility বন্ধ হয়ে গেছে</string>
     <string name="a11y_banner_paused_desc">Android/MIUI আপডেটের পর Dynamic Island-এর Accessibility সার্ভিস থামিয়ে দিয়েছে। সেটিংসে গিয়ে একবার OFF করে আবার ON করলেই আইল্যান্ডটি আবার স্ট্যাটাস বারের উপরে চলে আসবে।</string>
     <string name="a11y_banner_cta">Accessibility সেটিংস খুলুন</string>
+    <string name="song_finder_title">গান ও গজল ফাইন্ডার</string>
+    <string name="song_finder_subtitle_idle">আশেপাশের গান বা গজল চিনতে ট্যাপ করুন</string>
+    <string name="song_finder_listening_badge">শুনছে %1$d সে.</string>
+    <string name="song_finder_matching_badge">খুঁজছে…</string>
+    <string name="song_finder_found_count">টি সেভ</string>
+    <string name="song_finder_tap_to_identify">শুনতে মাঝখানে ট্যাপ করুন (গান / গজল)</string>
+    <string name="song_finder_listening_hint">আশেপাশের গান বা গজল শুনছে…</string>
+    <string name="song_finder_matching_hint">গান বা গজলটি শনাক্ত করা হচ্ছে…</string>
+    <string name="song_finder_tap_to_stop">থামাতে আবার মাঝখানে ট্যাপ করুন</string>
+    <string name="song_finder_desc_hint">আশেপাশে বাজা গান বা গজল শুনে খুঁজে বের করে অনলাইনে প্লে বা ডাউনলোড করুন</string>
+    <string name="song_finder_fetching_stream">প্লে ও ডাউনলোড লিংক খোঁজা হচ্ছে…</string>
+    <string name="song_finder_play_btn">প্লে করুন</string>
+    <string name="song_finder_pause_btn">পজ</string>
+    <string name="song_finder_mp3_btn">MP3</string>
+    <string name="song_finder_video_btn">ভিডিও</string>
+    <string name="song_finder_open_music_player">সম্পূর্ণ Island Music প্লেয়ারে খুলুন</string>
+    <string name="song_finder_other_versions">অন্যান্য ম্যাচিং ভার্সন</string>
+    <string name="song_finder_lyrics_title">অথবা শোনা লাইন লিখে গান / বাংলা গজল খুঁজুন</string>
+    <string name="song_finder_lyrics_placeholder">গান বা গজলের যেকোনো একটি লাইন লিখুন…</string>
+    <string name="song_finder_search_btn">খুঁজুন</string>
+    <string name="song_finder_recent_title">সাম্প্রতিক শনাক্তকৃত গান ও গজল</string>
+    <string name="song_finder_clear">মুছুন</string>
 </resources>

@@ -37,6 +37,8 @@ import com.island.dynamic.tools.music.MusicRepeatMode
 import com.island.dynamic.tools.music.MusicSearchFilter
 import com.island.dynamic.tools.music.MusicTrack
 import com.island.dynamic.tools.music.MusicUrlParser
+import com.island.dynamic.tools.music.ShazamSignatureGenerator
+import com.island.dynamic.tools.music.SongRecognizerManager
 import com.island.dynamic.tools.music.YtMusicClient
 import com.island.dynamic.ui.hub.resolveCrestPalette
 import com.island.dynamic.ui.hub.resolveGlassMetrics
@@ -1040,5 +1042,76 @@ class IslandCoreUnitTests {
             offsetYDp = 0f
         )
         assertTrue(bottomY > 2000)
+    }
+
+    @Test
+    fun `shazam acoustic signature generator produces valid CRC32 binary and URI from 16kHz PCM`() {
+        // Synthesize 4 seconds of multi-tone 16 kHz audio spanning Shazam's 4 frequency bands
+        val sampleRate = ShazamSignatureGenerator.SAMPLE_RATE_HZ
+        val totalSamples = sampleRate * 4
+        val pcm = ShortArray(totalSamples)
+        val freqs = doubleArrayOf(380.0, 920.0, 2100.0, 4100.0)
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate
+            // Modulate bursts so distinct time-frequency peaks occur across frames
+            val env = 0.5 + 0.5 * kotlin.math.sin(2.0 * kotlin.math.PI * 1.7 * t)
+            var v = 0.0
+            for (f in freqs) {
+                v += kotlin.math.sin(2.0 * kotlin.math.PI * (f + 40.0 * kotlin.math.sin(2.0 * t)) * t)
+            }
+            pcm[i] = ((v / freqs.size) * env * 24000.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+
+        val sig = ShazamSignatureGenerator.generateFromPcm16k(pcm)
+        assertEquals(sampleRate, sig.sampleRateHz)
+        assertTrue("Expected extracted frequency peaks (> 0)", sig.totalPeaks > 0)
+
+        val binary = sig.encodeToBinary()
+        assertTrue("Binary signature must verify magic headers & CRC-32", ShazamSignatureGenerator.verifyBinarySignature(binary))
+
+        val uri = sig.encodeToDataUri()
+        assertTrue(uri.startsWith(ShazamSignatureGenerator.DATA_URI_PREFIX))
+        assertTrue(HubToolId.SONG_FINDER in HubToolId.defaultEnabledList())
+    }
+
+    @Test
+    fun `song recognizer parses shazam discovery v5 response and handles no match`() {
+        val sampleResponse = """
+            {
+              "matches": [{"id": "53085878"}],
+              "track": {
+                "key": "53085878",
+                "title": "Amar Sonar Bangla",
+                "subtitle": "Classic Choir",
+                "url": "https://www.shazam.com/track/53085878",
+                "genres": {"primary": "World"},
+                "images": {
+                  "coverart": "https://example.com/art.jpg",
+                  "coverarthq": "https://example.com/art_hq.jpg"
+                },
+                "sections": [
+                  {
+                    "type": "SONG",
+                    "metadata": [
+                      {"title": "Album", "text": "Heritage Collection"},
+                      {"title": "Released", "text": "2024"}
+                    ]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = SongRecognizerManager.parseShazamDiscoveryResponse(sampleResponse)
+        assertTrue(parsed != null)
+        assertEquals("Amar Sonar Bangla", parsed!!.title)
+        assertEquals("Classic Choir", parsed.artist)
+        assertEquals("https://example.com/art_hq.jpg", parsed.coverUrl)
+        assertEquals("Heritage Collection", parsed.album)
+        assertEquals("2024", parsed.releaseYear)
+        assertEquals("World", parsed.genre)
+
+        assertNull(SongRecognizerManager.parseShazamDiscoveryResponse("""{"matches":[]}"""))
+        assertNull(SongRecognizerManager.parseShazamDiscoveryResponse(""))
     }
 }
