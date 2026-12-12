@@ -3,10 +3,19 @@ package com.island.dynamic.tools.music
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import com.island.dynamic.core.logging.CrashLogger
 import com.island.dynamic.tools.downloader.VideoDownloadManager
@@ -27,7 +36,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -93,6 +101,7 @@ data class RecognizedSongItem(
 enum class SongFinderPhase {
     IDLE,
     LISTENING,
+    VOICE_LISTENING,
     MATCHING,
     FOUND,
     NOT_FOUND,
@@ -103,6 +112,8 @@ data class SongFinderUiState(
     val phase: SongFinderPhase = SongFinderPhase.IDLE,
     val micLevel: Float = 0f,
     val elapsedSec: Int = 0,
+    val maxSec: Int = 11,
+    val heardVoicePreview: String = "",
     val statusText: String = "",
     val errorText: String? = null,
     val currentResult: RecognizedSongItem? = null,
@@ -115,8 +126,17 @@ data class SongFinderUiState(
 )
 
 /**
- * Shazam-style ambient Song & Gojol Recognizer integrated directly with [OnlineMusicManager]
- * (1-tap online streaming playback) and [VideoDownloadManager] (1-tap MP3 / Video download).
+ * Dual-engine ambient Song & Gojol Recognizer integrated directly with [OnlineMusicManager]
+ * (1-tap online streaming playback) and [VideoDownloadManager] (1-tap MP3 / Video download):
+ *
+ * 1. **Acoustic Fingerprint Engine (Shazam Discovery v5):** Pure-Kotlin 16 kHz FFT landmark
+ *    fingerprinter with DC-offset removal, adaptive gain normalization, music-preserving audio
+ *    capture (`VOICE_RECOGNITION` with live silence fallback to `MIC`), and 4 progressive passes
+ *    (`3.2s`, `5.8s`, `8.5s`, `11.0s`). Auto-stops the millisecond a track is identified!
+ * 2. **Bangla / English Voice & Gojol Lyrics Engine:** Uses Android's native `SpeechRecognizer`
+ *    (`bn-BD`) to hear sung/recited lines from local Bangla Gojols not present in international
+ *    fingerprint databases, auto-stops on phrase completion, and resolves playable + downloadable
+ *    YouTube Music tracks immediately.
  */
 @Singleton
 class SongRecognizerManager @Inject constructor(
@@ -127,6 +147,7 @@ class SongRecognizerManager @Inject constructor(
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val historyFile = File(context.filesDir, "song_finder_history.json")
 
     private val _state = MutableStateFlow(SongFinderUiState())
@@ -134,6 +155,7 @@ class SongRecognizerManager @Inject constructor(
 
     private var listenJob: Job? = null
     private var lyricsJob: Job? = null
+    private var speechRecognizer: SpeechRecognizer? = null
 
     init {
         loadHistory()
@@ -143,9 +165,15 @@ class SongRecognizerManager @Inject constructor(
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun isVoiceRecognitionAvailable(): Boolean =
+        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+
     fun toggleListening() {
         val phase = _state.value.phase
-        if (phase == SongFinderPhase.LISTENING || phase == SongFinderPhase.MATCHING) {
+        if (phase == SongFinderPhase.LISTENING ||
+            phase == SongFinderPhase.VOICE_LISTENING ||
+            phase == SongFinderPhase.MATCHING
+        ) {
             stopListening()
         } else {
             startListening()
@@ -155,15 +183,31 @@ class SongRecognizerManager @Inject constructor(
     fun stopListening() {
         listenJob?.cancel()
         listenJob = null
+        teardownSpeechRecognizer()
         _state.update { st ->
-            if (st.phase == SongFinderPhase.LISTENING || st.phase == SongFinderPhase.MATCHING) {
+            if (st.phase == SongFinderPhase.LISTENING ||
+                st.phase == SongFinderPhase.VOICE_LISTENING ||
+                st.phase == SongFinderPhase.MATCHING
+            ) {
                 st.copy(
                     phase = if (st.currentResult != null) SongFinderPhase.FOUND else SongFinderPhase.IDLE,
                     micLevel = 0f,
                     elapsedSec = 0,
+                    heardVoicePreview = "",
                     statusText = ""
                 )
             } else st
+        }
+    }
+
+    fun dismissCurrentResultToIdle() {
+        _state.update {
+            it.copy(
+                phase = SongFinderPhase.IDLE,
+                currentResult = null,
+                alternateTracks = emptyList(),
+                errorText = null
+            )
         }
     }
 
@@ -193,13 +237,18 @@ class SongRecognizerManager @Inject constructor(
             onlineMusicManager.togglePlayPause()
         }
 
+        teardownSpeechRecognizer()
         listenJob?.cancel()
+
+        val maxSeconds = 11
         _state.update {
             it.copy(
                 phase = SongFinderPhase.LISTENING,
                 micLevel = 0f,
                 elapsedSec = 0,
-                statusText = "Listening to nearby audio...",
+                maxSec = maxSeconds,
+                heardVoicePreview = "",
+                statusText = "Listening… auto-stops when detected",
                 errorText = null,
                 actionMessage = null
             )
@@ -207,10 +256,10 @@ class SongRecognizerManager @Inject constructor(
 
         listenJob = scope.launch {
             val sampleRate = ShazamSignatureGenerator.SAMPLE_RATE_HZ
-            val maxSeconds = 12
             val maxSamples = sampleRate * maxSeconds
             val recorded = ShortArray(maxSamples)
             var totalSamples = 0
+            var overallPeakAbs = 0
 
             val minBufBytes = AudioRecord.getMinBufferSize(
                 sampleRate,
@@ -218,7 +267,21 @@ class SongRecognizerManager @Inject constructor(
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(4096)
 
-            val recorder = createBestAudioRecord(sampleRate, minBufBytes * 2)
+            val preferredSources = intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT
+            )
+            var sourceIdx = 0
+            var recorder = openAudioRecordSource(preferredSources[sourceIdx], sampleRate, minBufBytes * 2)
+            while ((recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) &&
+                sourceIdx + 1 < preferredSources.size
+            ) {
+                runCatching { recorder?.release() }
+                sourceIdx++
+                recorder = openAudioRecordSource(preferredSources[sourceIdx], sampleRate, minBufBytes * 2)
+            }
+
             if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
                 runCatching { recorder?.release() }
                 _state.update {
@@ -233,10 +296,16 @@ class SongRecognizerManager @Inject constructor(
 
             var matched: RecognizedSongItem? = null
             var lastNetworkError: String? = null
-            val passCheckpointsSec = intArrayOf(4, 7, 11)
+            // Progressive checkpoints in samples: 3.2s, 5.8s, 8.5s, 10.8s
+            val passSampleCheckpoints = intArrayOf(
+                (sampleRate * 3.2f).toInt(),
+                (sampleRate * 5.8f).toInt(),
+                (sampleRate * 8.5f).toInt(),
+                (sampleRate * 10.8f).toInt()
+            )
             var nextPassIdx = 0
-            val deviceUuid1 = UUID.randomUUID().toString().uppercase(Locale.US)
-            val deviceUuid2 = UUID.randomUUID().toString()
+            val deviceUuid = UUID.randomUUID().toString().uppercase(Locale.US)
+            var triedMicFallback = false
 
             try {
                 recorder.startRecording()
@@ -244,35 +313,64 @@ class SongRecognizerManager @Inject constructor(
                 var inFlightCheck: kotlinx.coroutines.Deferred<Result<RecognizedSongItem?>>? = null
 
                 while (isActive && totalSamples < maxSamples && matched == null) {
-                    val read = recorder.read(chunk, 0, chunk.size)
+                    val activeRecorder = recorder ?: break
+                    val read = activeRecorder.read(chunk, 0, chunk.size)
                     if (read > 0) {
                         val copyLen = minOf(read, maxSamples - totalSamples)
                         System.arraycopy(chunk, 0, recorded, totalSamples, copyLen)
                         totalSamples += copyLen
 
-                        // Real-time RMS level (0..1) for live sonar visualizer
+                        // Measure chunk peak & RMS for live sonar rings + silence guard
                         var sumSq = 0.0
+                        var chunkPeak = 0
                         for (i in 0 until copyLen) {
-                            val v = chunk[i].toDouble() / 32768.0
+                            val s = chunk[i].toInt()
+                            val a = kotlin.math.abs(s)
+                            if (a > chunkPeak) chunkPeak = a
+                            val v = s.toDouble() / 32768.0
                             sumSq += v * v
                         }
+                        if (chunkPeak > overallPeakAbs) overallPeakAbs = chunkPeak
+
+                        // Live guard: if VOICE_RECOGNITION returns dead digital zeros after 0.6s on an OEM ROM,
+                        // seamlessly switch to MediaRecorder.AudioSource.MIC without restarting UX!
+                        if (!triedMicFallback &&
+                            sourceIdx == 0 &&
+                            totalSamples >= (sampleRate * 0.6f).toInt() &&
+                            overallPeakAbs < 8
+                        ) {
+                            triedMicFallback = true
+                            val alt = openAudioRecordSource(MediaRecorder.AudioSource.MIC, sampleRate, minBufBytes * 2)
+                            if (alt != null && alt.state == AudioRecord.STATE_INITIALIZED) {
+                                runCatching { recorder?.stop() }
+                                runCatching { recorder?.release() }
+                                recorder = alt
+                                alt.startRecording()
+                                totalSamples = 0
+                                overallPeakAbs = 0
+                                continue
+                            } else {
+                                runCatching { alt?.release() }
+                            }
+                        }
+
                         val rms = sqrt(sumSq / copyLen.coerceAtLeast(1)).toFloat()
-                        val normalized = (rms * 5.2f).coerceIn(0f, 1f)
+                        val normalizedLevel = (rms * 6.5f).coerceIn(0f, 1f)
                         val sec = (totalSamples / sampleRate).coerceAtMost(maxSeconds)
 
                         _state.update {
                             it.copy(
-                                micLevel = it.micLevel * 0.45f + normalized * 0.55f,
+                                micLevel = it.micLevel * 0.4f + normalizedLevel * 0.6f,
                                 elapsedSec = sec,
                                 statusText = when {
-                                    sec < 3 -> "Listening closely..."
-                                    sec < 7 -> "Analyzing melody & beat..."
-                                    else -> "Deep-matching audio fingerprint..."
+                                    sec < 3 -> "Listening closely… auto-stops when found"
+                                    sec < 6 -> "Matching melody & beat…"
+                                    else -> "Deep-matching song & gojol…"
                                 }
                             )
                         }
 
-                        // Collect completed async pass if ready
+                        // Collect completed async pass immediately — AUTO-STOP the instant a match lands!
                         val activeDeferred = inFlightCheck
                         if (activeDeferred != null && activeDeferred.isCompleted) {
                             val res = activeDeferred.await()
@@ -288,18 +386,18 @@ class SongRecognizerManager @Inject constructor(
                             }
                         }
 
-                        // Trigger progressive fingerprint match passes at 4s, 7s, 11s
-                        if (nextPassIdx < passCheckpointsSec.size &&
-                            sec >= passCheckpointsSec[nextPassIdx] &&
+                        // Launch progressive fingerprint match passes with FRESH tag UUID per request
+                        if (nextPassIdx < passSampleCheckpoints.size &&
+                            totalSamples >= passSampleCheckpoints[nextPassIdx] &&
                             inFlightCheck == null
                         ) {
                             val passIndex = nextPassIdx
                             nextPassIdx++
-                            val windowLen = minOf(totalSamples, sampleRate * 5)
-                            val windowStart = (totalSamples - windowLen).coerceAtLeast(0)
-                            val snapshot = recorded.copyOfRange(windowStart, windowStart + windowLen)
+                            // Passes 0, 1, 3 send cumulative audio from 0; Pass 2 skips first 2.5s to bypass intros
+                            val windowStart = if (passIndex == 2) (sampleRate * 2.5f).toInt() else 0
+                            val snapshot = recorded.copyOfRange(windowStart, totalSamples)
                             inFlightCheck = async(Dispatchers.IO) {
-                                recognizeSnapshot(snapshot, deviceUuid1, deviceUuid2, passIndex)
+                                recognizeSnapshot(snapshot, deviceUuid, passIndex)
                             }
                         }
                     } else if (read < 0) {
@@ -307,16 +405,15 @@ class SongRecognizerManager @Inject constructor(
                     }
                 }
 
-                // Stop mic immediately once done or matched
-                runCatching { recorder.stop() }
+                // Auto-stop microphone immediately as soon as matched or recording window completed!
+                runCatching { recorder?.stop() }
 
-                // Wait for any in-flight check or run one final pass if none ran
                 if (matched == null) {
                     _state.update {
                         it.copy(
                             phase = SongFinderPhase.MATCHING,
                             micLevel = 0f,
-                            statusText = "Matching song & gojol..."
+                            statusText = "Finishing match…"
                         )
                     }
                     val activeDeferred = inFlightCheck
@@ -325,11 +422,9 @@ class SongRecognizerManager @Inject constructor(
                         if (res.isSuccess) matched = res.getOrNull()
                         else lastNetworkError = res.exceptionOrNull()?.message
                     }
-                    if (matched == null && totalSamples >= sampleRate * 3) {
-                        val windowLen = minOf(totalSamples, sampleRate * 6)
-                        val windowStart = (totalSamples - windowLen).coerceAtLeast(0)
-                        val snapshot = recorded.copyOfRange(windowStart, windowStart + windowLen)
-                        val finalRes = recognizeSnapshot(snapshot, deviceUuid1, deviceUuid2, 99)
+                    if (matched == null && totalSamples >= sampleRate * 3 && overallPeakAbs >= 45) {
+                        val snapshot = recorded.copyOfRange(0, totalSamples)
+                        val finalRes = recognizeSnapshot(snapshot, deviceUuid, 99)
                         if (finalRes.isSuccess) matched = finalRes.getOrNull()
                         else lastNetworkError = finalRes.exceptionOrNull()?.message
                     }
@@ -340,18 +435,20 @@ class SongRecognizerManager @Inject constructor(
                 crashLogger.logError("SongFinder", "Recording/recognition failed", t)
                 lastNetworkError = t.message ?: "Recognition error"
             } finally {
-                runCatching { recorder.stop() }
-                runCatching { recorder.release() }
+                runCatching { recorder?.stop() }
+                runCatching { recorder?.release() }
             }
 
             if (!isActive) return@launch
 
             if (matched != null) {
                 val baseHit = matched!!
+                triggerMatchHaptic()
                 _state.update {
                     it.copy(
                         phase = SongFinderPhase.FOUND,
                         micLevel = 0f,
+                        elapsedSec = 0,
                         statusText = "Match found!",
                         currentResult = baseHit,
                         alternateTracks = emptyList(),
@@ -361,17 +458,188 @@ class SongRecognizerManager @Inject constructor(
                 }
                 resolvePlayableYouTubeMatches(baseHit)
             } else {
-                val errMsg = lastNetworkError
+                val silenceDetected = overallPeakAbs < 45
+                val errMsg = when {
+                    silenceDetected -> "No sound detected by the microphone. Hold your phone closer to the speaker and try again."
+                    lastNetworkError != null -> lastNetworkError
+                    else -> "No exact acoustic fingerprint match found. For local Bangla Gojols or live vocals, tap \"Bangla Gojol Voice Match\" below!"
+                }
                 _state.update {
                     it.copy(
-                        phase = if (errMsg != null) SongFinderPhase.ERROR else SongFinderPhase.NOT_FOUND,
+                        phase = if (lastNetworkError != null || silenceDetected) SongFinderPhase.ERROR else SongFinderPhase.NOT_FOUND,
                         micLevel = 0f,
+                        elapsedSec = 0,
                         statusText = "",
                         errorText = errMsg
-                            ?: "No exact acoustic match found. Move closer to the speaker or search by lyrics below (works great for local Bangla Gojols!)."
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Built-in Bengali & English vocal/lyrics auto-recognizer for local Bangla Gojols & nasheeds
+     * that may not exist in international acoustic fingerprint databases.
+     * Listens via Android's native [SpeechRecognizer], auto-stops on phrase completion, and
+     * immediately fetches playable & downloadable YouTube Music matches!
+     */
+    fun startVoiceLyricsRecognition(languageTag: String = "bn-BD") {
+        if (!hasMicPermission()) {
+            _state.update {
+                it.copy(
+                    phase = SongFinderPhase.ERROR,
+                    errorText = "Microphone permission is required for Bangla Gojol voice matching."
+                )
+            }
+            return
+        }
+        if (!isVoiceRecognitionAvailable()) {
+            _state.update {
+                it.copy(
+                    phase = SongFinderPhase.ERROR,
+                    errorText = "Voice speech recognition is unavailable on this device. Type any heard line in the search box below."
+                )
+            }
+            return
+        }
+
+        if (onlineMusicManager.state.value.isPlaying) {
+            onlineMusicManager.togglePlayPause()
+        }
+
+        listenJob?.cancel()
+        listenJob = null
+        teardownSpeechRecognizer()
+
+        _state.update {
+            it.copy(
+                phase = SongFinderPhase.VOICE_LISTENING,
+                micLevel = 0f,
+                elapsedSec = 0,
+                heardVoicePreview = "",
+                statusText = "Listening to Bangla Gojol / Song vocals…",
+                errorText = null,
+                actionMessage = null
+            )
+        }
+
+        mainScope.launch {
+            runCatching {
+                val sr = SpeechRecognizer.createSpeechRecognizer(context)
+                speechRecognizer = sr
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        _state.update { it.copy(statusText = "Hearing Gojol / Song words… auto-stops automatically") }
+                    }
+
+                    override fun onBeginningOfSpeech() {}
+
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                        _state.update { it.copy(micLevel = it.micLevel * 0.45f + norm * 0.55f) }
+                    }
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        _state.update {
+                            it.copy(
+                                phase = SongFinderPhase.MATCHING,
+                                micLevel = 0f,
+                                statusText = "Finding matching Gojol / Song…"
+                            )
+                        }
+                    }
+
+                    override fun onError(error: Int) {
+                        teardownSpeechRecognizer()
+                        val preview = _state.value.heardVoicePreview.trim()
+                        if (preview.length >= 3) {
+                            searchByHeardLine(preview)
+                            return
+                        }
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                                "Could not catch clear vocal words. Hold closer to the Gojol/Song speaker or type a line below."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Network error during voice recognition. Check your internet connection."
+                            else -> "Voice listener stopped (code $error). Try again or type a line below."
+                        }
+                        _state.update {
+                            it.copy(
+                                phase = SongFinderPhase.NOT_FOUND,
+                                micLevel = 0f,
+                                statusText = "",
+                                errorText = msg
+                            )
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val heard = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                        teardownSpeechRecognizer()
+                        if (heard.isNotBlank()) {
+                            triggerMatchHaptic()
+                            _state.update { it.copy(heardVoicePreview = heard) }
+                            searchByHeardLine(heard)
+                        } else {
+                            _state.update {
+                                it.copy(
+                                    phase = SongFinderPhase.NOT_FOUND,
+                                    micLevel = 0f,
+                                    errorText = "No lyrics caught. Hold closer to the speaker or type a line below."
+                                )
+                            }
+                        }
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                        if (partial.isNotBlank()) {
+                            _state.update { it.copy(heardVoicePreview = partial) }
+                        }
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                }
+                sr.startListening(intent)
+            }.onFailure { err ->
+                teardownSpeechRecognizer()
+                crashLogger.logError("SongFinderVoice", "SpeechRecognizer failed", err)
+                _state.update {
+                    it.copy(
+                        phase = SongFinderPhase.ERROR,
+                        micLevel = 0f,
+                        errorText = "Unable to start voice lyrics match: ${err.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun teardownSpeechRecognizer() {
+        val sr = speechRecognizer ?: return
+        speechRecognizer = null
+        mainScope.launch {
+            runCatching { sr.stopListening() }
+            runCatching { sr.cancel() }
+            runCatching { sr.destroy() }
         }
     }
 
@@ -383,7 +651,15 @@ class SongRecognizerManager @Inject constructor(
         val clean = query.trim()
         if (clean.isBlank()) return
         lyricsJob?.cancel()
-        _state.update { it.copy(isSearchingLyrics = true, errorText = null, actionMessage = null) }
+        _state.update {
+            it.copy(
+                isSearchingLyrics = true,
+                phase = SongFinderPhase.MATCHING,
+                statusText = "Searching \"$clean\"…",
+                errorText = null,
+                actionMessage = null
+            )
+        }
         lyricsJob = scope.launch {
             val res = YtMusicClient.search(clean, MusicSearchFilter.ALL)
             if (res.isSuccess) {
@@ -410,12 +686,14 @@ class SongRecognizerManager @Inject constructor(
                             alternateTracks = tracks.drop(1).take(5),
                             lyricsResults = tracks,
                             isSearchingLyrics = false,
-                            isResolvingYoutube = false
+                            isResolvingYoutube = false,
+                            statusText = "Match found!"
                         )
                     }
                 } else {
                     _state.update {
                         it.copy(
+                            phase = SongFinderPhase.NOT_FOUND,
                             isSearchingLyrics = false,
                             lyricsResults = emptyList(),
                             errorText = "No matching song or gojol found for \"$clean\"."
@@ -425,6 +703,7 @@ class SongRecognizerManager @Inject constructor(
             } else {
                 _state.update {
                     it.copy(
+                        phase = SongFinderPhase.ERROR,
                         isSearchingLyrics = false,
                         errorText = res.exceptionOrNull()?.message ?: "Search failed. Check internet connection."
                     )
@@ -547,16 +826,20 @@ class SongRecognizerManager @Inject constructor(
 
     private fun recognizeSnapshot(
         pcm16k: ShortArray,
-        uuid1: String,
-        uuid2: String,
+        deviceUuid: String,
         passIndex: Int
     ): Result<RecognizedSongItem?> = runCatching {
-        val sig = ShazamSignatureGenerator.generateFromPcm16k(pcm16k)
-        if (sig.totalPeaks < 8) return@runCatching null
+        val sig = ShazamSignatureGenerator.generateFromPcm16k(
+            samples = pcm16k,
+            applyNormalization = true
+        )
+        if (sig.totalPeaks < 6) return@runCatching null
 
+        // Fresh tag UUID per pass so Shazam's discovery v5 endpoint evaluates each window cleanly
+        val tagUuid = UUID.randomUUID().toString()
         val uri = sig.encodeToDataUri()
         val nowMs = System.currentTimeMillis()
-        val endpoint = "https://amp.shazam.com/discovery/v5/en/US/android/-/tag/$uuid1/$uuid2" +
+        val endpoint = "https://amp.shazam.com/discovery/v5/en/US/android/-/tag/$deviceUuid/$tagUuid" +
             "?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
 
         val payload = JSONObject().apply {
@@ -583,8 +866,8 @@ class SongRecognizerManager @Inject constructor(
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 10_000
-            readTimeout = 12_000
+            connectTimeout = 9_000
+            readTimeout = 10_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty(
                 "User-Agent",
@@ -610,28 +893,35 @@ class SongRecognizerManager @Inject constructor(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createBestAudioRecord(sampleRate: Int, bufferBytes: Int): AudioRecord? {
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.MIC,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.DEFAULT
-        )
-        for (src in sources) {
-            val rec = runCatching {
-                AudioRecord(
-                    src,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferBytes
-                )
-            }.getOrNull()
-            if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
-                return rec
+    private fun openAudioRecordSource(source: Int, sampleRate: Int, bufferBytes: Int): AudioRecord? {
+        return runCatching {
+            AudioRecord(
+                source,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferBytes
+            )
+        }.getOrNull()
+    }
+
+    private fun triggerMatchHaptic() {
+        runCatching {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Vibrator::class.java)
             }
-            runCatching { rec?.release() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib?.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 35, 55, 55), intArrayOf(0, 160, 0, 220), -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vib?.vibrate(60L)
+            }
         }
-        return null
     }
 
     private fun addHistoryItem(item: RecognizedSongItem) {

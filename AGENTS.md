@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.13` (`versionCode = 14`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.14` (`versionCode = 15`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (37/37 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (38/38 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 30 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 31 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)

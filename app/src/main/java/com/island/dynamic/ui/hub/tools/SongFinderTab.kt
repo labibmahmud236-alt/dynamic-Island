@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -48,11 +49,13 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,7 +92,6 @@ import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.tools.hub.ToolHubManager
 import com.island.dynamic.tools.music.ArtworkCache
 import com.island.dynamic.tools.music.MusicFormatUtils
-import com.island.dynamic.tools.music.MusicTrack
 import com.island.dynamic.tools.music.RecognizedSongItem
 import com.island.dynamic.tools.music.SongFinderPhase
 import com.island.dynamic.tools.music.getOnlineMusicManager
@@ -102,10 +104,13 @@ import com.island.dynamic.ui.hub.hasRuntimePermission
 import com.island.dynamic.ui.hub.launchOverlayHubAction
 
 /**
- * Shazam-style Ambient Song & Gojol Recognizer inside the Dynamic Island Tool-Hub.
+ * Dual-Engine Ambient Song & Gojol Finder inside the Dynamic Island Tool-Hub.
  *
- * Tap the central pulsing sonar orb to listen to any nearby song or Bangla Gojol via the phone's
- * microphone, identify it with zero API keys, and immediately Play Online or Download (MP3 / Video).
+ * - Tap the center sonar orb ONCE: listens automatically and AUTO-STOPS the instant a song or
+ *   gojol is detected, bringing the result card right to the very top with 1-tap Play Online,
+ *   MP3 Download, and Video Download buttons.
+ * - Also includes a 1-tap Bangla Gojol Voice Lyrics Match engine (`SpeechRecognizer` `bn-BD`)
+ *   for local Bangla Gojols not in global fingerprint catalogs.
  */
 @Composable
 fun SongFinderTab(
@@ -123,12 +128,23 @@ fun SongFinderTab(
 
     val state by recognizer.state.collectAsState()
     val musicState by musicManager.state.collectAsState()
+    val scrollState = rememberScrollState()
     var lyricsQuery by remember { mutableStateOf("") }
+    var pendingVoiceAfterPerm by remember { mutableStateOf(false) }
 
     val hasRegistry = LocalActivityResultRegistryOwner.current != null
     val micPermLauncher = if (hasRegistry) {
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) recognizer.startListening()
+            if (granted) {
+                if (pendingVoiceAfterPerm) {
+                    pendingVoiceAfterPerm = false
+                    recognizer.startVoiceLyricsRecognition("bn-BD")
+                } else {
+                    recognizer.startListening()
+                }
+            } else {
+                pendingVoiceAfterPerm = false
+            }
         }
     } else null
 
@@ -140,16 +156,24 @@ fun SongFinderTab(
         }
     }
 
-    val isListening = state.phase == SongFinderPhase.LISTENING
-    val isMatching = state.phase == SongFinderPhase.MATCHING
-    val isActive = isListening || isMatching
+    // Automatically scroll to the very top whenever a song/gojol is freshly detected!
+    LaunchedEffect(state.currentResult?.id, state.phase) {
+        if (state.phase == SongFinderPhase.FOUND && state.currentResult != null) {
+            scrollState.animateScrollTo(0)
+        }
+    }
 
-    val onTapCenterOrb: () -> Unit = {
-        if (isActive) {
-            recognizer.stopListening()
-        } else if (hasRuntimePermission(context, Manifest.permission.RECORD_AUDIO)) {
-            recognizer.startListening()
+    val isAcousticListening = state.phase == SongFinderPhase.LISTENING
+    val isVoiceListening = state.phase == SongFinderPhase.VOICE_LISTENING
+    val isMatching = state.phase == SongFinderPhase.MATCHING
+    val isActive = isAcousticListening || isVoiceListening || isMatching
+    val showResultFrontAndCenter = !isActive && state.phase == SongFinderPhase.FOUND && state.currentResult != null
+
+    val ensureMicAndRun: (Boolean, () -> Unit) -> Unit = { isVoice, action ->
+        if (hasRuntimePermission(context, Manifest.permission.RECORD_AUDIO)) {
+            action()
         } else if (micPermLauncher != null) {
+            pendingVoiceAfterPerm = isVoice
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
             launchOverlayHubAction(
@@ -161,16 +185,29 @@ fun SongFinderTab(
         }
     }
 
+    val onStartAcousticListen: () -> Unit = {
+        if (!isActive) {
+            ensureMicAndRun(false) { recognizer.startListening() }
+        }
+    }
+
+    val onStartVoiceGojolMatch: () -> Unit = {
+        if (!isActive) {
+            ensureMicAndRun(true) { recognizer.startVoiceLyricsRecognition("bn-BD") }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         CrestActionHeader(
             title = stringResource(R.string.song_finder_title),
             subtitle = when {
-                isListening -> stringResource(R.string.song_finder_listening_badge, state.elapsedSec)
+                isAcousticListening -> stringResource(R.string.song_finder_listening_badge, state.elapsedSec)
+                isVoiceListening -> stringResource(R.string.song_finder_voice_badge)
                 isMatching -> stringResource(R.string.song_finder_matching_badge)
                 state.history.isNotEmpty() -> "${state.history.size} ${stringResource(R.string.song_finder_found_count)}"
                 else -> stringResource(R.string.song_finder_subtitle_idle)
@@ -182,107 +219,304 @@ fun SongFinderTab(
             onCollapse = onCollapse
         )
 
-        // Hero Tap-to-Listen Sonar Orb Card
-        CrestCard(padding = PaddingValues(vertical = 14.dp, horizontal = 12.dp)) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ListeningSonarOrb(
-                    isListening = isListening,
-                    isMatching = isMatching,
-                    micLevel = state.micLevel,
-                    accent = palette.activePillBg,
-                    accentText = palette.activePillFg,
-                    accentBlue = palette.accentBlue,
-                    onClick = onTapCenterOrb
-                )
+        // 1. FRONT & CENTER DETECTED RESULT (shown right at the very top when found — ZERO scrolling!)
+        val result = state.currentResult
+        if (showResultFrontAndCenter && result != null) {
+            val isThisTrackCurrent = result.youtubeVideoId.isNotBlank() &&
+                musicState.currentTrack?.videoId == result.youtubeVideoId
+            val isThisTrackPlaying = isThisTrackCurrent && musicState.isPlaying
 
-                Text(
-                    text = when {
-                        isListening -> state.statusText.ifBlank { stringResource(R.string.song_finder_listening_hint) }
-                        isMatching -> stringResource(R.string.song_finder_matching_hint)
-                        else -> stringResource(R.string.song_finder_tap_to_identify)
-                    },
-                    color = CrestTokens.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center
-                )
-
-                Text(
-                    text = if (isActive) {
-                        stringResource(R.string.song_finder_tap_to_stop)
+            RecognizedResultCard(
+                item = result,
+                isResolvingYoutube = state.isResolvingYoutube,
+                isCurrentlyPlaying = isThisTrackPlaying,
+                onPlayToggle = {
+                    if (isThisTrackCurrent) {
+                        musicManager.togglePlayPause()
                     } else {
-                        stringResource(R.string.song_finder_desc_hint)
-                    },
-                    color = CrestTokens.TextMuted,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
+                        recognizer.playRecognizedItem(result)
+                    }
+                },
+                onOpenPlayer = {
+                    if (!isThisTrackCurrent) {
+                        recognizer.playRecognizedItem(result)
+                    }
+                    onSelectTool(HubToolId.MUSIC_STREAMER)
+                },
+                onDownloadMp3 = { recognizer.downloadAsMp3(result) },
+                onDownloadVideo = {
+                    if (recognizer.prepareVideoDownload(result)) {
+                        onSelectTool(HubToolId.VIDEO_DOWNLOADER)
+                    } else {
+                        Toast.makeText(context, "Resolving video link…", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
 
-        // Error / Not-Found Banner
-        if (!state.errorText.isNullOrBlank()) {
-            CrestCard(padding = PaddingValues(10.dp)) {
+            // Compact "Listen Again" & "Bangla Gojol Voice" bar right below the detected track
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.activePillBg)
+                        .clickable(onClick = onStartAcousticListen)
+                        .padding(vertical = 8.dp, horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Mic,
+                        imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = null,
-                        tint = palette.accentAmber,
-                        modifier = Modifier.size(18.dp)
+                        tint = palette.activePillFg,
+                        modifier = Modifier.size(16.dp)
                     )
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = state.errorText.orEmpty(),
-                        color = CrestTokens.TextSecondary,
+                        text = stringResource(R.string.song_finder_listen_again),
+                        color = palette.activePillFg,
                         fontSize = 11.5.sp,
-                        lineHeight = 15.5.sp,
-                        modifier = Modifier.weight(1f)
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(CrestTokens.CardDark)
+                        .border(1.dp, CrestTokens.BorderDark, RoundedCornerShape(11.dp))
+                        .clickable(onClick = onStartVoiceGojolMatch)
+                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = palette.activePillBg,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.song_finder_voice_gojol_btn),
+                        color = CrestTokens.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            // 2. HERO TAP-TO-LISTEN SONAR ORB CARD (Auto-stops automatically once matched!)
+            CrestCard(padding = PaddingValues(vertical = 12.dp, horizontal = 12.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    ListeningSonarOrb(
+                        isListening = isAcousticListening || isVoiceListening,
+                        isVoiceMode = isVoiceListening,
+                        isMatching = isMatching,
+                        micLevel = state.micLevel,
+                        accent = palette.activePillBg,
+                        accentText = palette.activePillFg,
+                        accentBlue = palette.accentBlue,
+                        onClick = {
+                            if (!isActive) onStartAcousticListen()
+                        }
+                    )
+
+                    Text(
+                        text = when {
+                            isVoiceListening -> stringResource(R.string.song_finder_voice_listening_hint)
+                            isAcousticListening -> stringResource(R.string.song_finder_auto_stop_listening)
+                            isMatching -> stringResource(R.string.song_finder_matching_hint)
+                            else -> stringResource(R.string.song_finder_tap_to_identify)
+                        },
+                        color = CrestTokens.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (isVoiceListening && state.heardVoicePreview.isNotBlank()) {
+                        Text(
+                            text = "“${state.heardVoicePreview}”",
+                            color = palette.activePillBg,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (isAcousticListening) {
+                        val progress by animateFloatAsState(
+                            targetValue = (state.elapsedSec.toFloat() / state.maxSec.coerceAtLeast(1)).coerceIn(0.05f, 1f),
+                            animationSpec = tween(300),
+                            label = "listen_progress"
+                        )
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = palette.activePillBg,
+                            trackColor = CrestTokens.CardElevated,
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                        )
+                    }
+
+                    if (isActive) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(CrestTokens.CardElevated)
+                                .border(1.dp, CrestTokens.BorderDark, RoundedCornerShape(99.dp))
+                                .clickable { recognizer.stopListening() }
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = CrestTokens.TextMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.song_finder_cancel_btn),
+                                color = CrestTokens.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.song_finder_desc_hint),
+                            color = CrestTokens.TextMuted,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
+
+                        // Quick 1-tap Bangla Gojol Voice Match button for local Bangla Gojols!
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.activePillBg.copy(alpha = 0.14f))
+                                .border(1.dp, palette.activePillBg.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .clickable(onClick = onStartVoiceGojolMatch)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                tint = palette.activePillBg,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.song_finder_voice_gojol_full_btn),
+                                color = palette.activePillBg,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Detected Song / Gojol Result Card
-        val result = state.currentResult
-        AnimatedVisibility(visible = result != null) {
-            if (result != null) {
-                val isThisTrackCurrent = result.youtubeVideoId.isNotBlank() &&
-                    musicState.currentTrack?.videoId == result.youtubeVideoId
-                val isThisTrackPlaying = isThisTrackCurrent && musicState.isPlaying
-
-                RecognizedResultCard(
-                    item = result,
-                    isResolvingYoutube = state.isResolvingYoutube,
-                    isCurrentlyPlaying = isThisTrackPlaying,
-                    onPlayToggle = {
-                        if (isThisTrackCurrent) {
-                            musicManager.togglePlayPause()
-                        } else {
-                            recognizer.playRecognizedItem(result)
+        // Error / Not-Found Banner with 1-tap Retry & Bangla Gojol Voice fallback
+        if (!state.errorText.isNullOrBlank() && !isActive) {
+            CrestCard(padding = PaddingValues(10.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = palette.accentAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = state.errorText.orEmpty(),
+                            color = CrestTokens.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(CrestTokens.CardElevated)
+                                .clickable(onClick = onStartAcousticListen)
+                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = CrestTokens.TextPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.song_finder_retry_btn),
+                                color = CrestTokens.TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
-                    },
-                    onOpenPlayer = {
-                        if (!isThisTrackCurrent) {
-                            recognizer.playRecognizedItem(result)
-                        }
-                        onSelectTool(HubToolId.MUSIC_STREAMER)
-                    },
-                    onDownloadMp3 = { recognizer.downloadAsMp3(result) },
-                    onDownloadVideo = {
-                        if (recognizer.prepareVideoDownload(result)) {
-                            onSelectTool(HubToolId.VIDEO_DOWNLOADER)
-                        } else {
-                            Toast.makeText(context, "Resolving video link...", Toast.LENGTH_SHORT).show()
+                        Row(
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(palette.activePillBg)
+                                .clickable(onClick = onStartVoiceGojolMatch)
+                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                tint = palette.activePillFg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.song_finder_voice_gojol_btn),
+                                color = palette.activePillFg,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                     }
-                )
+                }
             }
         }
 
@@ -381,6 +615,15 @@ fun SongFinderTab(
                             modifier = Modifier
                                 .size(16.dp)
                                 .clickable { lyricsQuery = "" }
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = palette.activePillBg,
+                            modifier = Modifier
+                                .size(17.dp)
+                                .clickable(onClick = onStartVoiceGojolMatch)
                         )
                     }
                     Box(
@@ -494,6 +737,7 @@ fun SongFinderTab(
 @Composable
 private fun ListeningSonarOrb(
     isListening: Boolean,
+    isVoiceMode: Boolean,
     isMatching: Boolean,
     micLevel: Float,
     accent: Color,
@@ -507,7 +751,7 @@ private fun ListeningSonarOrb(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1550, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1450, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "wave1"
@@ -516,19 +760,19 @@ private fun ListeningSonarOrb(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1550, delayMillis = 720, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1450, delayMillis = 680, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "wave2"
     )
     val levelScale by animateFloatAsState(
-        targetValue = if (isListening) (1f + micLevel * 0.14f) else 1f,
-        animationSpec = tween(durationMillis = 90),
+        targetValue = if (isListening) (1f + micLevel * 0.16f) else 1f,
+        animationSpec = tween(durationMillis = 85),
         label = "mic_scale"
     )
 
     Box(
-        modifier = Modifier.size(134.dp),
+        modifier = Modifier.size(126.dp),
         contentAlignment = Alignment.Center
     ) {
         if (isActive) {
@@ -538,12 +782,12 @@ private fun ListeningSonarOrb(
                 val r1 = baseR + (maxR - baseR) * wave1
                 val r2 = baseR + (maxR - baseR) * wave2
                 drawCircle(
-                    color = accent.copy(alpha = (1f - wave1) * (0.45f + micLevel * 0.25f)),
+                    color = accent.copy(alpha = (1f - wave1) * (0.48f + micLevel * 0.28f)),
                     radius = r1,
                     style = Stroke(width = 3.dp.toPx())
                 )
                 drawCircle(
-                    color = accentBlue.copy(alpha = (1f - wave2) * 0.40f),
+                    color = accentBlue.copy(alpha = (1f - wave2) * 0.44f),
                     radius = r2,
                     style = Stroke(width = 2.5.dp.toPx())
                 )
@@ -551,7 +795,7 @@ private fun ListeningSonarOrb(
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawCircle(
-                    color = accent.copy(alpha = 0.14f),
+                    color = accent.copy(alpha = 0.16f),
                     radius = size.minDimension * 0.43f,
                     style = Stroke(width = 1.5.dp.toPx())
                 )
@@ -560,27 +804,27 @@ private fun ListeningSonarOrb(
 
         Box(
             modifier = Modifier
-                .size(84.dp)
+                .size(80.dp)
                 .scale(levelScale)
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        colors = if (isActive) listOf(accent, accentBlue) else listOf(accent, accent.copy(alpha = 0.82f))
+                        colors = if (isActive) listOf(accent, accentBlue) else listOf(accent, accent.copy(alpha = 0.84f))
                     )
                 )
-                .border(2.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                .clickable(onClick = onClick),
+                .border(2.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                .clickable(enabled = !isActive, onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             if (isMatching) {
                 CircularProgressIndicator(
                     strokeWidth = 3.dp,
                     color = accentText,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             } else {
                 Icon(
-                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
+                    imageVector = if (isVoiceMode) Icons.Rounded.RecordVoiceOver else Icons.Rounded.GraphicEq,
                     contentDescription = null,
                     tint = accentText,
                     modifier = Modifier.size(36.dp)
@@ -601,17 +845,40 @@ private fun RecognizedResultCard(
     onDownloadVideo: () -> Unit
 ) {
     val palette = LocalCrestPalette.current
-    CrestCard(padding = PaddingValues(11.dp)) {
+    CrestCard(padding = PaddingValues(12.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
+            // Match Confirmed Badge
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = palette.toggleGreen,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (item.matchedByLyrics) {
+                        stringResource(R.string.song_finder_match_lyrics_badge)
+                    } else {
+                        stringResource(R.string.song_finder_match_detected_badge)
+                    },
+                    color = palette.toggleGreen,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SongArtThumb(url = item.bestCoverUrl, size = 58.dp, radius = 12.dp)
+                SongArtThumb(url = item.bestCoverUrl, size = 62.dp, radius = 12.dp)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -619,7 +886,7 @@ private fun RecognizedResultCard(
                     Text(
                         text = item.title,
                         color = CrestTokens.TextPrimary,
-                        fontSize = 14.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -671,7 +938,6 @@ private fun RecognizedResultCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Primary Play / Pause Online button
                 Row(
                     modifier = Modifier
                         .weight(1.25f)
@@ -702,7 +968,6 @@ private fun RecognizedResultCard(
                     )
                 }
 
-                // Download MP3 button
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -730,7 +995,6 @@ private fun RecognizedResultCard(
                     )
                 }
 
-                // Download Video button
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -762,7 +1026,6 @@ private fun RecognizedResultCard(
                 }
             }
 
-            // Open in full Island Music Player
             if (item.youtubeVideoId.isNotBlank()) {
                 Row(
                     modifier = Modifier

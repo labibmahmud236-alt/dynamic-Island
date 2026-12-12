@@ -94,15 +94,77 @@ object ShazamSignatureGenerator {
     }
 
     /**
+     * Removes hardware DC offset and adaptively normalizes quiet ambient recordings (e.g., music
+     * played from a TV, speaker, or another phone across the room) into Shazam's optimal FFT
+     * dynamic range so peaks clear the `1/64` energy threshold across all 4 frequency bands.
+     *
+     * Returns the normalized copy and the detected pre-gain peak amplitude (`0..32767`).
+     */
+    fun normalizePcm16k(
+        samples: ShortArray,
+        offset: Int = 0,
+        length: Int = samples.size - offset
+    ): Pair<ShortArray, Int> {
+        val safeOffset = offset.coerceIn(0, samples.size)
+        val safeLen = length.coerceIn(0, samples.size - safeOffset)
+        if (safeLen == 0) return ShortArray(0) to 0
+
+        // 1. Compute mean (DC offset)
+        var sum = 0.0
+        for (i in safeOffset until safeOffset + safeLen) {
+            sum += samples[i].toDouble()
+        }
+        val mean = sum / safeLen
+
+        // 2. Measure peak and RMS after DC removal (using RMS-informed ceiling so isolated clicks
+        //    do not suppress gain on quiet music!)
+        var peakAbs = 0.0
+        var sumSq = 0.0
+        for (i in safeOffset until safeOffset + safeLen) {
+            val centered = samples[i].toDouble() - mean
+            val absVal = kotlin.math.abs(centered)
+            if (absVal > peakAbs) peakAbs = absVal
+            sumSq += centered * centered
+        }
+        val rms = kotlin.math.sqrt(sumSq / safeLen)
+        val rawPeakInt = peakAbs.toInt().coerceIn(0, 32767)
+
+        // Do not amplify pure digital silence / floor hiss
+        if (peakAbs < 45.0 || rms < 8.0) {
+            val out = ShortArray(safeLen) { i ->
+                (samples[safeOffset + i].toDouble() - mean).toInt().coerceIn(-32767, 32767).toShort()
+            }
+            return out to rawPeakInt
+        }
+
+        // Target comfortable RMS (~4800) while capping hard peak near ~26000 and max gain at 14x
+        val rmsGain = 4800.0 / rms
+        val peakSafeGain = 26000.0 / peakAbs
+        val gain = minOf(max(1.0, minOf(rmsGain, peakSafeGain * 1.35)), 14.0)
+
+        val normalized = ShortArray(safeLen) { i ->
+            val v = (samples[safeOffset + i].toDouble() - mean) * gain
+            v.toInt().coerceIn(-32767, 32767).toShort()
+        }
+        return normalized to rawPeakInt
+    }
+
+    /**
      * Generates a Shazam acoustic signature from 16 kHz mono 16-bit signed PCM samples.
      */
     fun generateFromPcm16k(
         samples: ShortArray,
         offset: Int = 0,
-        length: Int = samples.size - offset
+        length: Int = samples.size - offset,
+        applyNormalization: Boolean = false
     ): AcousticSignature {
-        val safeOffset = offset.coerceIn(0, samples.size)
-        val safeLen = length.coerceIn(0, samples.size - safeOffset)
+        val workingSamples = if (applyNormalization) {
+            normalizePcm16k(samples, offset, length).first
+        } else {
+            samples
+        }
+        val safeOffset = if (applyNormalization) 0 else offset.coerceIn(0, workingSamples.size)
+        val safeLen = if (applyNormalization) workingSamples.size else length.coerceIn(0, workingSamples.size - safeOffset)
         val alignedLen = (safeLen / STEP_SAMPLES) * STEP_SAMPLES
 
         val sampleRing = ShortArray(FFT_SIZE)
@@ -130,7 +192,7 @@ object ShazamSignatureGenerator {
         while (idx < end) {
             // 1. Write 128 new samples into the 2048-sample ring buffer
             for (k in 0 until STEP_SAMPLES) {
-                sampleRing[samplePos] = samples[idx + k]
+                sampleRing[samplePos] = workingSamples[idx + k]
                 samplePos = (samplePos + 1) and (FFT_SIZE - 1)
             }
             idx += STEP_SAMPLES
@@ -173,13 +235,9 @@ object ShazamSignatureGenerator {
                     if (v2 > v) v = v2
                     spreadCur[pos] = v
                 }
-                var maxVal = v
-                if (prev1[pos] > maxVal) maxVal = prev1[pos]
-                prev1[pos] = maxVal
-                if (prev3[pos] > maxVal) maxVal = prev3[pos]
-                prev3[pos] = maxVal
-                if (prev6[pos] > maxVal) maxVal = prev6[pos]
-                prev6[pos] = maxVal
+                if (v > prev1[pos]) prev1[pos] = v
+                if (v > prev3[pos]) prev3[pos] = v
+                if (v > prev6[pos]) prev6[pos] = v
             }
 
             spreadPos = (spreadPos + 1) and (RING_FFT_SIZE - 1)

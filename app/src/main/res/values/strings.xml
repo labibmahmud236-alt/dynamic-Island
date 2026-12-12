@@ -188,4 +188,14 @@
     <string name="song_finder_search_btn">Find</string>
     <string name="song_finder_recent_title">Recent Recognitions</string>
     <string name="song_finder_clear">Clear</string>
+    <string name="song_finder_voice_badge">Voice Gojol…</string>
+    <string name="song_finder_auto_stop_listening">Listening… auto-stops when detected</string>
+    <string name="song_finder_voice_listening_hint">Hearing Bangla Gojol / Song vocals… auto-stops</string>
+    <string name="song_finder_cancel_btn">Cancel</string>
+    <string name="song_finder_retry_btn">Listen Again</string>
+    <string name="song_finder_listen_again">Listen Again</string>
+    <string name="song_finder_voice_gojol_btn">Bangla Gojol Voice</string>
+    <string name="song_finder_voice_gojol_full_btn">Local Bangla Gojol? Match by Voice</string>
+    <string name="song_finder_match_detected_badge">Song Detected • Auto-Stopped</string>
+    <string name="song_finder_match_lyrics_badge">Found via Gojol / Lyrics Match</string>
 </resources>

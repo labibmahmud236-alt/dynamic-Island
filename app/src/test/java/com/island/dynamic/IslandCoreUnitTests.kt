@@ -1114,4 +1114,36 @@ class IslandCoreUnitTests {
         assertNull(SongRecognizerManager.parseShazamDiscoveryResponse("""{"matches":[]}"""))
         assertNull(SongRecognizerManager.parseShazamDiscoveryResponse(""))
     }
+
+    @Test
+    fun `pcm normalizer removes DC offset boosts quiet room audio and guards pure silence`() {
+        val sampleRate = ShazamSignatureGenerator.SAMPLE_RATE_HZ
+        val quietSamples = ShortArray(sampleRate * 4) { i ->
+            val t = i.toDouble() / sampleRate
+            val env = 0.5 + 0.5 * kotlin.math.sin(2.0 * kotlin.math.PI * 1.6 * t)
+            val tone = (
+                kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * t) +
+                    kotlin.math.sin(2.0 * kotlin.math.PI * 1250.0 * t) +
+                    kotlin.math.sin(2.0 * kotlin.math.PI * 2600.0 * t)
+                ) / 3.0
+            // Simulate quiet speaker across the room (~600 peak) + hardware DC bias (+1200)
+            (1200.0 + tone * env * 600.0).toInt().toShort()
+        }
+
+        val (normalized, rawPeak) = ShazamSignatureGenerator.normalizePcm16k(quietSamples)
+        assertTrue("Expected raw AC peak around ~600 (DC removed)", rawPeak in 400..850)
+        val boostedPeak = normalized.maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue("Quiet room audio should be boosted for FFT landmark sensitivity", boostedPeak > 4000)
+
+        // Normalized signature must produce peaks & pass binary CRC32 verification
+        val sig = ShazamSignatureGenerator.generateFromPcm16k(quietSamples, applyNormalization = true)
+        assertTrue("Normalized quiet audio should yield Shazam peaks", sig.totalPeaks > 0)
+        assertTrue(ShazamSignatureGenerator.verifyBinarySignature(sig.encodeToBinary()))
+
+        // Pure silence / tiny noise floor must NOT be amplified
+        val silence = ShortArray(2048) { (it % 5).toShort() }
+        val (normSilence, silencePeak) = ShazamSignatureGenerator.normalizePcm16k(silence)
+        assertTrue(silencePeak < 10)
+        assertTrue(normSilence.maxOf { kotlin.math.abs(it.toInt()) } < 10)
+    }
 }

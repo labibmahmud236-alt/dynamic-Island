@@ -188,4 +188,14 @@
     <string name="song_finder_search_btn">খুঁজুন</string>
     <string name="song_finder_recent_title">সাম্প্রতিক শনাক্তকৃত গান ও গজল</string>
     <string name="song_finder_clear">মুছুন</string>
+    <string name="song_finder_voice_badge">গজল শুনছে…</string>
+    <string name="song_finder_auto_stop_listening">শুনছে… চিনলেই অটো বন্ধ হয়ে সামনে আসবে</string>
+    <string name="song_finder_voice_listening_hint">বাংলা গজল / গানের কথা শুনছে… অটো থেমে যাবে</string>
+    <string name="song_finder_cancel_btn">বাতিল</string>
+    <string name="song_finder_retry_btn">আবার শুনুন</string>
+    <string name="song_finder_listen_again">আবার শুনুন</string>
+    <string name="song_finder_voice_gojol_btn">বাংলা গজল ভয়েস</string>
+    <string name="song_finder_voice_gojol_full_btn">লোকাল বাংলা গজল? কথা শুনে খুঁজুন</string>
+    <string name="song_finder_match_detected_badge">শনাক্ত হয়েছে • অটো-স্টপ সম্পন্ন</string>
+    <string name="song_finder_match_lyrics_badge">গজল / লিরিক্স ম্যাচ পাওয়া গেছে</string>
 </resources>
