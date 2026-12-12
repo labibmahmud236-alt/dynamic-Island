@@ -218,6 +218,7 @@ fun HubStyledIcon(
             // 1. Amber Frosted Glass (warm golden solid back layer + frosted silver translucent front glass)
             HubIconStyle.AMBER_GLASS -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val r = this.size.minDimension * 0.34f
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -271,6 +272,7 @@ fun HubStyledIcon(
             // 2. White Disc Line (elevated 3D pure white circular button + crisp thin dark line icon)
             HubIconStyle.WHITE_DISC_LINE -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val c = Offset(this.size.width / 2f, this.size.height / 2f)
                     val r = this.size.minDimension * 0.46f
                     // Soft lower-left drop shadow
@@ -311,6 +313,7 @@ fun HubStyledIcon(
             // 3. Vibrant Pastel Figma Glass (tilted colorful gradient plate behind frosted milky glass tile)
             HubIconStyle.PASTEL_FIGMA_GLASS -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Back tilted vibrant accent layer
@@ -366,6 +369,7 @@ fun HubStyledIcon(
             // 4. Champagne Smoked Glass (rose-champagne back layer + smoked charcoal frosted glass + white highlights)
             HubIconStyle.CHAMPAGNE_SMOKED_GLASS -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Rose-champagne back accent peeking top-right
@@ -420,6 +424,7 @@ fun HubStyledIcon(
             // 5. Rainbow Neon Spark (cyan -> violet -> coral glowing wireframe + neon star bloom dots)
             HubIconStyle.RAINBOW_NEON_SPARK -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Ambient cyan + pink bloom halos behind wireframe
@@ -464,6 +469,7 @@ fun HubStyledIcon(
             // 6. 3D Soft Clay (vibrant colorful 3D molded plastic/clay pill badge with volumetric highlight)
             HubIconStyle.CLAY_3D_COLOR -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     val pad = w * 0.06f
@@ -519,6 +525,7 @@ fun HubStyledIcon(
             // 7. Dark Neon Spot (deep matte obsidian squircle + glowing colored LED corner bleed + smoked icon)
             HubIconStyle.DARK_NEON_SPOT -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     val cr = w * 0.30f
@@ -569,6 +576,7 @@ fun HubStyledIcon(
             // 8. Alabaster White 3D Neumorphic Relief (sculpted matte white plaster icon + dual-offset shadows)
             HubIconStyle.ALABASTER_NEUMORPHIC -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     val cr = w * 0.28f
@@ -628,6 +636,7 @@ fun HubStyledIcon(
             // 9. Dreamy Bloom Glass (soft pastel multi-color gradient + glowing pearl frosted aura)
             HubIconStyle.DREAMY_BLOOM_GLASS -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Soft pastel glow cloud
@@ -672,6 +681,7 @@ fun HubStyledIcon(
             // 10. Dark Gradient Contour (dark vertical gradient fill framed by glowing neon gradient rim)
             HubIconStyle.DARK_GRADIENT_RIM -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     val cr = w * 0.30f
@@ -707,6 +717,7 @@ fun HubStyledIcon(
             // 11. Emerald Cyber Glass (vivid neon emerald backplate + smoked glass front + white diamond glints)
             HubIconStyle.EMERALD_CYBER_GLASS -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Vivid electric neon green back accent
@@ -762,6 +773,7 @@ fun HubStyledIcon(
             HubIconStyle.TANGERINE_SPLIT_LINE -> {
                 val frameColor = if (barIsLight) Color(0xFF141D2E) else Color(0xFFEFF3F8)
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     drawCircle(
@@ -794,6 +806,7 @@ fun HubStyledIcon(
             // 13. Dark Slate Indigo Badge (charcoal layered circle + periwinkle indigo highlight + vibrant pink/sky micro-dot)
             HubIconStyle.DARK_SLATE_BADGE -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Deep slate circular backing
@@ -833,6 +846,7 @@ fun HubStyledIcon(
             // 14. Cobalt Frosted 3D (dreamy periwinkle -> lavender -> aqua-mint 3D frosted acrylic glass)
             HubIconStyle.COBALT_FROSTED_3D -> {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     // Luminous blue-violet ambient glow
@@ -890,6 +904,7 @@ fun HubStyledIcon(
             HubIconStyle.MINT_SPLIT_LINE -> {
                 val frameColor = if (barIsLight) Color(0xFF162231) else Color(0xFFEDF2F7)
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (this.size.minDimension < 4f) return@Canvas
                     val w = this.size.width
                     val h = this.size.height
                     drawCircle(

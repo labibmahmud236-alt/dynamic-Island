@@ -1271,4 +1271,57 @@ class IslandCoreUnitTests {
         val decoded = codec.decodeFromString(IslandSettings.serializer(), encoded)
         assertEquals(com.island.dynamic.domain.model.HubIconStyle.ANIM_TEAL_DUOTONE, decoded.hubIconStyle)
     }
+
+    @Test
+    fun `dock geometry helpers never throw on zero tiny narrow or nan dynamic island expansion frames`() {
+        val degenerateSizes = listOf(
+            0f to 0f,
+            1f to 1f,
+            4f to 4f,
+            10f to 2f,
+            104f to 0f,
+            104f to 29f,
+            300f to 5f,
+            360f to 64f,
+            1080f to 180f,
+            Float.NaN to Float.NaN
+        )
+
+        degenerateSizes.forEach { (w, h) ->
+            val r = com.island.dynamic.ui.hub.computeSafeCornerRadius(
+                requestedPx = 57f,
+                halfStrokePx = 1.5f,
+                widthPx = w,
+                heightPx = h
+            )
+            assertTrue("Safe corner radius must be finite and >= 0 for ${w}x${h}, got $r", r.isFinite() && r >= 0f)
+            if (w.isFinite() && h.isFinite() && w > 3f && h > 3f) {
+                assertTrue("Safe corner radius must fit inside ${w}x${h}", r <= minOf(w, h) / 2f)
+            }
+        }
+
+        // Verify notch / hill center X never throws IllegalArgumentException even when maxRight <= minLeft or narrow
+        val narrowBounds = listOf(
+            Triple(0f, 0f, 60f),
+            Triple(20f, 10f, 60f),
+            Triple(20f, 22f, 60f),
+            Triple(20f, 40f, 60f),
+            Triple(20f, 320f, 60f),
+            Triple(Float.NaN, 100f, 60f)
+        )
+        narrowBounds.forEach { (minLeft, maxRight, halfW) ->
+            for (cx in listOf(-50f, 0f, 25f, 150f, 500f, Float.NaN)) {
+                val safeCx = com.island.dynamic.ui.hub.computeSafeNotchCenterX(
+                    cx = cx,
+                    minLeft = minLeft,
+                    maxRight = maxRight,
+                    halfWidth = halfW
+                )
+                assertTrue("Safe notch center X must be finite for ($minLeft..$maxRight, cx=$cx)", safeCx.isFinite())
+                if (minLeft.isFinite() && maxRight.isFinite() && maxRight > minLeft) {
+                    assertTrue("Safe notch center X must lie in [$minLeft, $maxRight], got $safeCx", safeCx in minLeft..maxRight)
+                }
+            }
+        }
+    }
 }

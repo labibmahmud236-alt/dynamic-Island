@@ -434,6 +434,20 @@ class IslandStateCoordinator @Inject constructor(
         }
     }
 
+    /**
+     * Switches the active Tool-Hub tab from inside the main app without forcing the
+     * floating Dynamic Island overlay to expand on top of the app.
+     */
+    fun selectInAppHubTool(tool: HubToolId) {
+        _uiState.update {
+            it.copy(
+                activeHubTool = tool,
+                hubOpenInSettings = false,
+                hubKeyboardRequested = false
+            )
+        }
+    }
+
     fun setHubKeyboardRequested(requested: Boolean) {
         _uiState.update { if (it.hubKeyboardRequested == requested) it else it.copy(hubKeyboardRequested = requested) }
     }

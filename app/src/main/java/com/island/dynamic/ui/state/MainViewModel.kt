@@ -194,6 +194,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun selectHubTool(tool: HubToolId) = coordinator.selectHubTool(tool)
+    fun selectInAppHubTool(tool: HubToolId) = coordinator.selectInAppHubTool(tool)
     fun openExpandedHub(tool: HubToolId? = null) = coordinator.openExpandedHub(tool)
     fun toggleHubPin() = coordinator.toggleHubPin()
 

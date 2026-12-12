@@ -307,6 +307,7 @@ fun AnimatedHubIcon(
         val w = this.size.width
         val h = this.size.height
         val s = minOf(w, h)
+        if (s < 4f) return@Canvas
         val cx = w / 2f
         val cy = h / 2f
 
@@ -458,7 +459,7 @@ private fun DrawScope.drawToolAnimatedVector(
             drawRoundRect(primary, Offset(x0 + tile + gap, y0 + tile + gap), Size(tile, tile), cr, style = stroke)
             val lift = -w * 0.045f * abs(wave)
             drawRoundRect(
-                color = accent.copy(alpha = 0.25f + 0.2f * pulse),
+                color = accent.copy(alpha = (0.25f + 0.2f * pulse).coerceIn(0f, 1f)),
                 topLeft = Offset(x0 + tile + gap - lift * 0.5f, y0 + lift),
                 size = Size(tile, tile),
                 cornerRadius = cr
@@ -779,7 +780,7 @@ private fun DrawScope.drawToolAnimatedVector(
             drawPath(body, primary, style = stroke)
             val lensR = w * (0.14f + 0.045f * pulse * amp)
             drawCircle(accent, radius = lensR, center = Offset(cx, h * 0.57f), style = accentStroke)
-            drawCircle(accent.copy(alpha = 0.45f + 0.55f * pulse), radius = w * 0.045f, center = Offset(w * 0.77f, h * 0.44f))
+            drawCircle(accent.copy(alpha = (0.45f + 0.55f * pulse).coerceIn(0f, 1f)), radius = w * 0.045f, center = Offset(w * 0.77f, h * 0.44f))
         }
 
         // 19. RECORDER — Studio microphone with animated live sound waves
@@ -797,7 +798,7 @@ private fun DrawScope.drawToolAnimatedVector(
             drawLine(primary, Offset(cx, h * 0.68f), Offset(cx, h * 0.86f), strokeW, StrokeCap.Round)
             drawLine(primary, Offset(w * 0.34f, h * 0.86f), Offset(w * 0.66f, h * 0.86f), strokeW, StrokeCap.Round)
             // Expanding live mic ripple arcs
-            val waveAlpha = (1f - pulse) * 0.85f
+            val waveAlpha = ((1f - pulse) * 0.85f).coerceIn(0f, 1f)
             val spread = w * (0.04f + 0.06f * pulse * amp)
             drawLine(accent.copy(alpha = waveAlpha), Offset(w * 0.15f - spread * 0.3f, h * 0.28f), Offset(w * 0.15f - spread * 0.3f, h * 0.42f), strokeW * 0.85f, StrokeCap.Round)
             drawLine(accent.copy(alpha = waveAlpha), Offset(w * 0.85f + spread * 0.3f, h * 0.28f), Offset(w * 0.85f + spread * 0.3f, h * 0.42f), strokeW * 0.85f, StrokeCap.Round)
@@ -1011,7 +1012,7 @@ private fun DrawScope.drawToolAnimatedVector(
             drawPath(leftB, primary, style = stroke)
             drawPath(rightB, primary, style = stroke)
             drawLine(
-                color = accent.copy(alpha = 0.55f + 0.45f * pulse),
+                color = accent.copy(alpha = (0.55f + 0.45f * pulse).coerceIn(0f, 1f)),
                 start = Offset(w * 0.56f, h * 0.24f),
                 end = Offset(w * 0.44f, h * 0.76f),
                 strokeWidth = strokeW,

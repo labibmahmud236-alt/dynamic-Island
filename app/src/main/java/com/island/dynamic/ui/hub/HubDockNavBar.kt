@@ -389,15 +389,19 @@ fun HubDockNavBar(
         GenericShape { size, _ ->
             val w = size.width
             val h = size.height
-            val barH = (h - topYPx).coerceAtLeast(1f)
-            val r = rPx.coerceAtMost(barH / 2f)
-            if (topYPx > 0.5f) {
+            if (w <= 1f || h <= 1f) return@GenericShape
+            val effTopY = topYPx.coerceIn(0f, (h - 1f).coerceAtLeast(0f))
+            val barH = (h - effTopY).coerceAtLeast(1f)
+            val r = rPx.coerceIn(0f, minOf(w, barH) / 2f)
+            if (r < 1f) {
+                addRect(Rect(0f, 0f, w, h))
+            } else if (effTopY > 0.5f) {
                 moveTo(0f, 0f)
                 lineTo(w, 0f)
                 lineTo(w, h)
                 lineTo(r, h)
                 arcTo(Rect(0f, h - 2f * r, 2f * r, h), 90f, 90f, false)
-                lineTo(0f, topYPx + r)
+                lineTo(0f, effTopY + r)
                 lineTo(0f, 0f)
                 close()
             } else {
@@ -526,34 +530,46 @@ fun HubDockNavBar(
             ) {
                 // Pixel-exact border continuation aligned to 0.5.dp inset matching the main bar canvas
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width <= 4f || size.height <= 4f) return@Canvas
                     val halfStroke = 0.5.dp.toPx()
-                    val r = (spec.cornerRadiusDp.dp.toPx() - halfStroke).coerceIn(2f, (size.height - halfStroke * 2f) / 2f)
+                    val r = computeSafeCornerRadius(
+                        requestedPx = spec.cornerRadiusDp.dp.toPx(),
+                        halfStrokePx = halfStroke,
+                        widthPx = size.width,
+                        heightPx = size.height
+                    )
                     val strokePath = Path().apply {
                         moveTo(0f, halfStroke)
-                        lineTo(size.width - halfStroke - r, halfStroke)
-                        arcTo(
-                            rect = Rect(size.width - halfStroke - 2f * r, halfStroke, size.width - halfStroke, halfStroke + 2f * r),
-                            startAngleDegrees = -90f,
-                            sweepAngleDegrees = 90f,
-                            forceMoveTo = false
-                        )
-                        lineTo(size.width - halfStroke, size.height - halfStroke - r)
-                        arcTo(
-                            rect = Rect(size.width - halfStroke - 2f * r, size.height - halfStroke - 2f * r, size.width - halfStroke, size.height - halfStroke),
-                            startAngleDegrees = 0f,
-                            sweepAngleDegrees = 90f,
-                            forceMoveTo = false
-                        )
+                        if (r >= 1f) {
+                            lineTo((size.width - halfStroke - r).coerceAtLeast(0f), halfStroke)
+                            arcTo(
+                                rect = Rect(size.width - halfStroke - 2f * r, halfStroke, size.width - halfStroke, halfStroke + 2f * r),
+                                startAngleDegrees = -90f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false
+                            )
+                            lineTo(size.width - halfStroke, (size.height - halfStroke - r).coerceAtLeast(halfStroke))
+                            arcTo(
+                                rect = Rect(size.width - halfStroke - 2f * r, size.height - halfStroke - 2f * r, size.width - halfStroke, size.height - halfStroke),
+                                startAngleDegrees = 0f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false
+                            )
+                        } else {
+                            lineTo(size.width - halfStroke, halfStroke)
+                            lineTo(size.width - halfStroke, size.height - halfStroke)
+                        }
                         lineTo(0f, size.height - halfStroke)
                     }
                     drawPath(strokePath, color = spec.barBorder, style = Stroke(width = 1.dp.toPx()))
 
                     if (style == HubDockStyle.DARK_CRIMSON_WAVE) {
-                        val baseY = size.height - 2.5.dp.toPx()
+                        val baseY = (size.height - 2.5.dp.toPx()).coerceAtLeast(halfStroke)
+                        val endX = (size.width - r * 0.75f).coerceAtLeast(0f)
                         drawLine(
                             color = spec.accent.copy(alpha = 0.82f),
                             start = Offset(0f, baseY),
-                            end = Offset(size.width - r * 0.75f, baseY),
+                            end = Offset(endX, baseY),
                             strokeWidth = 1.8.dp.toPx(),
                             cap = StrokeCap.Round
                         )
@@ -732,6 +748,36 @@ private fun DockToolSlot(
     }
 }
 
+internal fun computeSafeCornerRadius(
+    requestedPx: Float,
+    halfStrokePx: Float,
+    widthPx: Float,
+    heightPx: Float
+): Float {
+    val maxByHeight = (heightPx - halfStrokePx * 2f) / 2f
+    val maxByWidth = (widthPx - halfStrokePx * 2f) / 2f
+    val maxR = minOf(maxByHeight, maxByWidth)
+    if (!maxR.isFinite() || maxR <= 0f) return 0f
+    val desired = if (requestedPx.isFinite()) (requestedPx - halfStrokePx).coerceAtLeast(0f) else 0f
+    return desired.coerceAtMost(maxR)
+}
+
+internal fun computeSafeNotchCenterX(
+    cx: Float,
+    minLeft: Float,
+    maxRight: Float,
+    halfWidth: Float
+): Float {
+    if (!minLeft.isFinite() || !maxRight.isFinite() || maxRight <= minLeft) {
+        return if (minLeft.isFinite()) minLeft else 0f
+    }
+    val safeHalf = if (halfWidth.isFinite()) halfWidth.coerceAtLeast(0f) else 0f
+    val margin = (safeHalf * 0.4f).coerceAtMost((maxRight - minLeft) * 0.45f)
+    val lo = minLeft + margin
+    val hi = (maxRight - margin).coerceAtLeast(lo)
+    return if (cx.isFinite()) cx.coerceIn(lo, hi) else (lo + hi) / 2f
+}
+
 private fun DrawScope.drawDesignerDockCanvas(
     style: HubDockStyle,
     spec: DockColorSpec,
@@ -739,12 +785,20 @@ private fun DrawScope.drawDesignerDockCanvas(
     slotWidthPx: Float,
     roundRightEdge: Boolean
 ) {
-    val topY = spec.topHeadroomDp.dp.toPx()
-    val barH = size.height - topY
-    val halfStroke = 0.5.dp.toPx()
-    val r = (spec.cornerRadiusDp.dp.toPx() - halfStroke).coerceIn(2f, (barH - halfStroke * 2f) / 2f)
     val w = size.width
     val h = size.height
+    val topY = spec.topHeadroomDp.dp.toPx()
+    val barH = h - topY
+    // During spring expansion from collapsed 29dp Dynamic Island pill, Frame 1 can measure 0dp/tiny height.
+    // Skipping draw until usable bounds exist avoids empty-range coercion and zero-radius gradient crashes.
+    if (w <= 8f || barH <= 8f) return
+    val halfStroke = 0.5.dp.toPx()
+    val r = computeSafeCornerRadius(
+        requestedPx = spec.cornerRadiusDp.dp.toPx(),
+        halfStrokePx = halfStroke,
+        widthPx = w,
+        heightPx = barH
+    )
 
     val hillHalfW = 24.dp.toPx()
     val hillRisePx = 10.5.dp.toPx()
@@ -839,7 +893,7 @@ private fun DrawScope.drawDesignerDockCanvas(
 
             HubDockStyle.SOFT_SQUARE_CARD -> {
                 val tileW = (slotWidthPx * 0.80f).coerceIn(36.dp.toPx(), 44.dp.toPx())
-                val tileH = barH - 8.dp.toPx()
+                val tileH = (barH - 8.dp.toPx()).coerceAtLeast(2f)
                 drawRoundRect(
                     color = spec.accent,
                     topLeft = Offset(centerX - tileW / 2f, topY + 4.dp.toPx()),
@@ -850,7 +904,7 @@ private fun DrawScope.drawDesignerDockCanvas(
 
             HubDockStyle.CREST_CLEAN_LIGHT -> {
                 val pillW = (slotWidthPx * 0.82f).coerceIn(38.dp.toPx(), 46.dp.toPx())
-                val pillH = barH - 8.dp.toPx()
+                val pillH = (barH - 8.dp.toPx()).coerceAtLeast(2f)
                 drawRoundRect(
                     color = spec.accent,
                     topLeft = Offset(centerX - pillW / 2f, topY + 4.dp.toPx()),
@@ -861,7 +915,7 @@ private fun DrawScope.drawDesignerDockCanvas(
 
             HubDockStyle.CRIMSON_RAISED_CARD -> {
                 val cardW = (slotWidthPx * 0.82f).coerceIn(38.dp.toPx(), 46.dp.toPx())
-                val cardH = barH - 7.dp.toPx()
+                val cardH = (barH - 7.dp.toPx()).coerceAtLeast(2f)
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.16f),
                     topLeft = Offset(centerX - cardW / 2f, topY + 3.5.dp.toPx()),
@@ -879,22 +933,23 @@ private fun DrawScope.drawDesignerDockCanvas(
 
             HubDockStyle.DARK_CRIMSON_WAVE -> {
                 // Sleek bottom neon wave crest cradling the active tab without slicing across icons or text
-                val baseY = h - 2.5.dp.toPx()
-                val crestY = h - 10.dp.toPx()
+                val baseY = (h - 2.5.dp.toPx()).coerceAtLeast(topY + 2f)
+                val crestY = (h - 10.dp.toPx()).coerceAtLeast(topY + 1f)
                 val hw = (slotWidthPx * 0.54f).coerceIn(22.dp.toPx(), 28.dp.toPx())
                 val leftEdge = r * 0.55f
-                val rightEdge = if (roundRightEdge) w - r * 0.55f else w
+                val rightEdge = (if (roundRightEdge) w - r * 0.55f else w).coerceAtLeast(leftEdge + 1f)
                 val waveStart = (centerX - hw).coerceAtLeast(leftEdge)
                 val waveEnd = (centerX + hw).coerceAtMost(rightEdge)
 
                 // Soft radial crimson glow behind active tab
+                val glowRadius = 20.dp.toPx().coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(spec.accent.copy(alpha = 0.24f), Color.Transparent),
                         center = Offset(centerX, topY + barH * 0.52f),
-                        radius = 20.dp.toPx()
+                        radius = glowRadius
                     ),
-                    radius = 20.dp.toPx(),
+                    radius = glowRadius,
                     center = Offset(centerX, topY + barH * 0.52f)
                 )
                 val waveStroke = Path().apply {
@@ -918,14 +973,16 @@ private fun DrawScope.drawDesignerDockCanvas(
                     lineTo(leftEdge, h)
                     close()
                 }
-                drawPath(
-                    path = waveFill,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(spec.accent.copy(alpha = 0.30f), Color.Transparent),
-                        startY = crestY,
-                        endY = h
+                if (h > crestY + 1f) {
+                    drawPath(
+                        path = waveFill,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(spec.accent.copy(alpha = 0.30f), Color.Transparent),
+                            startY = crestY,
+                            endY = h
+                        )
                     )
-                )
+                }
                 drawPath(
                     path = waveStroke,
                     color = spec.accent.copy(alpha = 0.30f),
@@ -939,7 +996,7 @@ private fun DrawScope.drawDesignerDockCanvas(
             }
 
             HubDockStyle.HOMEBAR_CIRCLE -> {
-                val radius = (barH * 0.38f).coerceIn(14.5.dp.toPx(), 16.5.dp.toPx())
+                val radius = (barH * 0.38f).coerceAtMost(16.5.dp.toPx()).coerceAtLeast(2f)
                 val cy = topY + barH / 2f
                 drawCircle(
                     color = spec.accent.copy(alpha = 0.16f),
@@ -959,26 +1016,29 @@ private fun DrawScope.drawDesignerDockCanvas(
                 val ledTop = topY + 1.4.dp.toPx()
                 val beamTopW = ledW * 0.88f
                 val beamBotW = (slotWidthPx * 0.78f).coerceIn(32.dp.toPx(), 40.dp.toPx())
-                val beamPath = Path().apply {
-                    moveTo(centerX - beamTopW / 2f, ledTop + ledH)
-                    lineTo(centerX + beamTopW / 2f, ledTop + ledH)
-                    lineTo(centerX + beamBotW / 2f, h)
-                    lineTo(centerX - beamBotW / 2f, h)
-                    close()
-                }
-                // Focused volumetric downward spotlight cone clipped neatly inside bar
-                drawPath(
-                    path = beamPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            spec.accent.copy(alpha = 0.36f),
-                            spec.accent.copy(alpha = 0.13f),
-                            Color.Transparent
-                        ),
-                        startY = ledTop + ledH,
-                        endY = h
+                val beamStartY = ledTop + ledH
+                if (h > beamStartY + 1f) {
+                    val beamPath = Path().apply {
+                        moveTo(centerX - beamTopW / 2f, beamStartY)
+                        lineTo(centerX + beamTopW / 2f, beamStartY)
+                        lineTo(centerX + beamBotW / 2f, h)
+                        lineTo(centerX - beamBotW / 2f, h)
+                        close()
+                    }
+                    // Focused volumetric downward spotlight cone clipped neatly inside bar
+                    drawPath(
+                        path = beamPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                spec.accent.copy(alpha = 0.36f),
+                                spec.accent.copy(alpha = 0.13f),
+                                Color.Transparent
+                            ),
+                            startY = beamStartY,
+                            endY = h
+                        )
                     )
-                )
+                }
                 // Soft radial glow centered behind active icon
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -1110,30 +1170,40 @@ private fun buildRoundedBarPath(
 ): Path = Path().apply {
     val l = inset
     val t = topY + inset
-    val b = h - inset
-    val right = if (roundRight) w - inset else w
+    val b = (h - inset).coerceAtLeast(t + 1f)
+    val right = (if (roundRight) w - inset else w).coerceAtLeast(l + 1f)
+    val safeR = r.coerceIn(0f, minOf(right - l, b - t) / 2f)
     if (closeRightEdge) {
-        moveTo(l, t + r)
-        arcTo(Rect(l, t, l + 2f * r, t + 2f * r), 180f, 90f, false)
+        if (safeR < 1f) {
+            addRect(Rect(l, t, right, b))
+            return@apply
+        }
+        moveTo(l, t + safeR)
+        arcTo(Rect(l, t, l + 2f * safeR, t + 2f * safeR), 180f, 90f, false)
         if (roundRight) {
-            lineTo(right - r, t)
-            arcTo(Rect(right - 2f * r, t, right, t + 2f * r), -90f, 90f, false)
-            lineTo(right, b - r)
-            arcTo(Rect(right - 2f * r, b - 2f * r, right, b), 0f, 90f, false)
+            lineTo(right - safeR, t)
+            arcTo(Rect(right - 2f * safeR, t, right, t + 2f * safeR), -90f, 90f, false)
+            lineTo(right, b - safeR)
+            arcTo(Rect(right - 2f * safeR, b - 2f * safeR, right, b), 0f, 90f, false)
         } else {
             lineTo(right, t)
             lineTo(right, b)
         }
-        lineTo(l + r, b)
-        arcTo(Rect(l, b - 2f * r, l + 2f * r, b), 90f, 90f, false)
+        lineTo(l + safeR, b)
+        arcTo(Rect(l, b - 2f * safeR, l + 2f * safeR, b), 90f, 90f, false)
         close()
     } else {
         // Open-right border stroke: right-top -> top-left corner -> left edge -> bottom-left corner -> right-bottom
         moveTo(right, t)
-        lineTo(l + r, t)
-        arcTo(Rect(l, t, l + 2f * r, t + 2f * r), -90f, -90f, false)
-        lineTo(l, b - r)
-        arcTo(Rect(l, b - 2f * r, l + 2f * r, b), 180f, -90f, false)
+        if (safeR >= 1f) {
+            lineTo(l + safeR, t)
+            arcTo(Rect(l, t, l + 2f * safeR, t + 2f * safeR), -90f, -90f, false)
+            lineTo(l, b - safeR)
+            arcTo(Rect(l, b - 2f * safeR, l + 2f * safeR, b), 180f, -90f, false)
+        } else {
+            lineTo(l, t)
+            lineTo(l, b)
+        }
         lineTo(right, b)
     }
 }
@@ -1152,57 +1222,67 @@ private fun buildConcaveNotchBarPath(
 ): Path = Path().apply {
     val l = inset
     val t = topY + inset
-    val b = h - inset
-    val right = if (roundRight) w - inset else w
-    val minLeft = l + cornerR
-    val maxRight = if (roundRight) right - cornerR else right
-    val clampedCx = cx.coerceIn(minLeft + notchHalfWidth * 0.4f, (maxRight - notchHalfWidth * 0.4f).coerceAtLeast(minLeft + 1f))
+    val b = (h - inset).coerceAtLeast(t + 1f)
+    val right = (if (roundRight) w - inset else w).coerceAtLeast(l + 1f)
+    val safeR = cornerR.coerceIn(0f, minOf(right - l, b - t) / 2f)
+    val minLeft = l + safeR
+    val maxRight = (if (roundRight) right - safeR else right).coerceAtLeast(minLeft)
+    val clampedCx = computeSafeNotchCenterX(cx, minLeft, maxRight, notchHalfWidth)
+    val safeNotchDepth = notchDepth.coerceIn(0f, (b - t - 2f).coerceAtLeast(0f))
     val leftJoin = (clampedCx - notchHalfWidth).coerceAtLeast(minLeft)
     val rightJoin = (clampedCx + notchHalfWidth).coerceAtMost(maxRight)
     val leftSpan = (clampedCx - leftJoin).coerceAtLeast(1f)
     val rightSpan = (rightJoin - clampedCx).coerceAtLeast(1f)
 
     if (closeRightEdge) {
-        moveTo(l, t + cornerR)
-        arcTo(Rect(l, t, l + 2f * cornerR, t + 2f * cornerR), 180f, 90f, false)
+        if (safeR < 1f) {
+            addRect(Rect(l, t, right, b))
+            return@apply
+        }
+        moveTo(l, t + safeR)
+        arcTo(Rect(l, t, l + 2f * safeR, t + 2f * safeR), 180f, 90f, false)
         if (leftJoin > minLeft) lineTo(leftJoin, t)
         cubicTo(
             leftJoin + leftSpan * 0.52f, t,
-            clampedCx - leftSpan * 0.42f, t + notchDepth,
-            clampedCx, t + notchDepth
+            clampedCx - leftSpan * 0.42f, t + safeNotchDepth,
+            clampedCx, t + safeNotchDepth
         )
         cubicTo(
-            clampedCx + rightSpan * 0.42f, t + notchDepth,
+            clampedCx + rightSpan * 0.42f, t + safeNotchDepth,
             rightJoin - rightSpan * 0.52f, t,
             rightJoin, t
         )
         if (roundRight) {
             if (maxRight > rightJoin) lineTo(maxRight, t)
-            arcTo(Rect(right - 2f * cornerR, t, right, t + 2f * cornerR), -90f, 90f, false)
-            lineTo(right, b - cornerR)
-            arcTo(Rect(right - 2f * cornerR, b - 2f * cornerR, right, b), 0f, 90f, false)
+            arcTo(Rect(right - 2f * safeR, t, right, t + 2f * safeR), -90f, 90f, false)
+            lineTo(right, b - safeR)
+            arcTo(Rect(right - 2f * safeR, b - 2f * safeR, right, b), 0f, 90f, false)
         } else {
             lineTo(right, t)
             lineTo(right, b)
         }
         lineTo(minLeft, b)
-        arcTo(Rect(l, b - 2f * cornerR, l + 2f * cornerR, b), 90f, 90f, false)
+        arcTo(Rect(l, b - 2f * safeR, l + 2f * safeR, b), 90f, 90f, false)
         close()
     } else {
         // Open-right border stroke tracing top (with concave notch) -> left -> bottom cleanly
         moveTo(right, b)
         lineTo(minLeft, b)
-        arcTo(Rect(l, b - 2f * cornerR, l + 2f * cornerR, b), 90f, 90f, false)
-        lineTo(l, t + cornerR)
-        arcTo(Rect(l, t, l + 2f * cornerR, t + 2f * cornerR), 180f, 90f, false)
+        if (safeR >= 1f) {
+            arcTo(Rect(l, b - 2f * safeR, l + 2f * safeR, b), 90f, 90f, false)
+            lineTo(l, t + safeR)
+            arcTo(Rect(l, t, l + 2f * safeR, t + 2f * safeR), 180f, 90f, false)
+        } else {
+            lineTo(l, t)
+        }
         if (leftJoin > minLeft) lineTo(leftJoin, t)
         cubicTo(
             leftJoin + leftSpan * 0.52f, t,
-            clampedCx - leftSpan * 0.42f, t + notchDepth,
-            clampedCx, t + notchDepth
+            clampedCx - leftSpan * 0.42f, t + safeNotchDepth,
+            clampedCx, t + safeNotchDepth
         )
         cubicTo(
-            clampedCx + rightSpan * 0.42f, t + notchDepth,
+            clampedCx + rightSpan * 0.42f, t + safeNotchDepth,
             rightJoin - rightSpan * 0.52f, t,
             rightJoin, t
         )
@@ -1224,11 +1304,12 @@ private fun buildHillBumpBarPath(
 ): Path = Path().apply {
     val l = inset
     val t = topY + inset
-    val b = h - inset
-    val right = if (roundRight) w - inset else w
-    val minLeft = l + cornerR
-    val maxRight = if (roundRight) right - cornerR else right
-    val clampedCx = cx.coerceIn(minLeft + hillHalfWidth * 0.4f, (maxRight - hillHalfWidth * 0.4f).coerceAtLeast(minLeft + 1f))
+    val b = (h - inset).coerceAtLeast(t + 1f)
+    val right = (if (roundRight) w - inset else w).coerceAtLeast(l + 1f)
+    val safeR = cornerR.coerceIn(0f, minOf(right - l, b - t) / 2f)
+    val minLeft = l + safeR
+    val maxRight = (if (roundRight) right - safeR else right).coerceAtLeast(minLeft)
+    val clampedCx = computeSafeNotchCenterX(cx, minLeft, maxRight, hillHalfWidth)
     val leftJoin = (clampedCx - hillHalfWidth).coerceAtLeast(minLeft)
     val rightJoin = (clampedCx + hillHalfWidth).coerceAtMost(maxRight)
     val leftSpan = (clampedCx - leftJoin).coerceAtLeast(1f)
@@ -1236,8 +1317,12 @@ private fun buildHillBumpBarPath(
     val peakY = (t - hillRise).coerceAtLeast(inset + 1f)
 
     if (closeRightEdge) {
-        moveTo(l, t + cornerR)
-        arcTo(Rect(l, t, l + 2f * cornerR, t + 2f * cornerR), 180f, 90f, false)
+        if (safeR < 1f) {
+            addRect(Rect(l, t, right, b))
+            return@apply
+        }
+        moveTo(l, t + safeR)
+        arcTo(Rect(l, t, l + 2f * safeR, t + 2f * safeR), 180f, 90f, false)
         if (leftJoin > minLeft) lineTo(leftJoin, t)
         cubicTo(
             leftJoin + leftSpan * 0.50f, t,
@@ -1251,22 +1336,26 @@ private fun buildHillBumpBarPath(
         )
         if (roundRight) {
             if (maxRight > rightJoin) lineTo(maxRight, t)
-            arcTo(Rect(right - 2f * cornerR, t, right, t + 2f * cornerR), -90f, 90f, false)
-            lineTo(right, b - cornerR)
-            arcTo(Rect(right - 2f * cornerR, b - 2f * cornerR, right, b), 0f, 90f, false)
+            arcTo(Rect(right - 2f * safeR, t, right, t + 2f * safeR), -90f, 90f, false)
+            lineTo(right, b - safeR)
+            arcTo(Rect(right - 2f * safeR, b - 2f * safeR, right, b), 0f, 90f, false)
         } else {
             lineTo(right, t)
             lineTo(right, b)
         }
         lineTo(minLeft, b)
-        arcTo(Rect(l, b - 2f * cornerR, l + 2f * cornerR, b), 90f, 90f, false)
+        arcTo(Rect(l, b - 2f * safeR, l + 2f * safeR, b), 90f, 90f, false)
         close()
     } else {
         moveTo(right, b)
         lineTo(minLeft, b)
-        arcTo(Rect(l, b - 2f * cornerR, l + 2f * cornerR, b), 90f, 90f, false)
-        lineTo(l, t + cornerR)
-        arcTo(Rect(l, t, l + 2f * cornerR, t + 2f * cornerR), 180f, 90f, false)
+        if (safeR >= 1f) {
+            arcTo(Rect(l, b - 2f * safeR, l + 2f * safeR, b), 90f, 90f, false)
+            lineTo(l, t + safeR)
+            arcTo(Rect(l, t, l + 2f * safeR, t + 2f * safeR), 180f, 90f, false)
+        } else {
+            lineTo(l, t)
+        }
         if (leftJoin > minLeft) lineTo(leftJoin, t)
         cubicTo(
             leftJoin + leftSpan * 0.50f, t,

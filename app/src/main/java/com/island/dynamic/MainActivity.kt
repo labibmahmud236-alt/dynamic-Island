@@ -406,7 +406,7 @@ private fun DynamicIslandRoot(
                                 uiState = uiState,
                                 activeTool = uiState.activeHubTool,
                                 isPinned = uiState.isHubPinned,
-                                onSelectTool = { mainViewModel.selectHubTool(it) },
+                                onSelectTool = { mainViewModel.selectInAppHubTool(it) },
                                 onTogglePin = { mainViewModel.toggleHubPin() },
                                 onOpenSettings = {
                                     currentTab = AppTab.SETTINGS

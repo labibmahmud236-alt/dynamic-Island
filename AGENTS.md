@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.16` (`versionCode = 17`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.17` (`versionCode = 18`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (41/41 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (42/42 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 34 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 35 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -115,7 +115,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (34 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles).
+- `IslandCoreUnitTests.kt` (35 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---
