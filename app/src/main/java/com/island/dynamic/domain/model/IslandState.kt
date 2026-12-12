@@ -229,6 +229,7 @@ data class IslandUiState(
     val activeBannerNotification: IslandNotification? = null,
     val primaryActivity: LiveActivityItem? = null,
     val secondaryActivity: LiveActivityItem? = null,
+    val nowPlayingMedia: LiveActivityItem.MediaActivity? = null,
     val notifications: List<IslandNotification> = emptyList(),
     val privacyIndicator: PrivacyIndicatorState = PrivacyIndicatorState(),
     val statusBar: StatusBarUiState = StatusBarUiState(),
@@ -243,6 +244,7 @@ data class IslandUiState(
     val activeHubActionNonce: Long = 0L,
     val hubOpenInSettings: Boolean = false,
     val isHubPinned: Boolean = false,
+    val hubKeyboardRequested: Boolean = false,
     val isKeepAwakeActive: Boolean = false,
     val isMicMuted: Boolean = false,
     val pickedColorHex: String? = null

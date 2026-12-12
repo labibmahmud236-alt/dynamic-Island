@@ -821,6 +821,7 @@ class OnlineMusicManager @Inject constructor(
             )
         }
         removeOwnIslandActivityIfOwned()
+        coordinator.markNowPlayingPausedIfActive()
     }
 
     internal fun onServiceTrackEnded() {
@@ -836,6 +837,7 @@ class OnlineMusicManager @Inject constructor(
             )
         }
         removeOwnIslandActivityIfOwned()
+        coordinator.markNowPlayingPausedIfActive()
     }
 
     /**
@@ -856,18 +858,39 @@ class OnlineMusicManager @Inject constructor(
             return
         }
 
-        // Only keep the Dynamic Island music pill visible while playback is actually running
-        // (or temporarily while the expanded media card is actively open).
-        val inExpandedPlayer = coordinator.uiState.value.presentationMode ==
-            com.island.dynamic.domain.model.IslandPresentationMode.EXPANDED_ACTIVITY
-        if (!isPlaying && !inExpandedPlayer) {
-            removeOwnIslandActivityIfOwned()
-            return
-        }
-
         val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
         val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
         val st = _state.value
+        val isTransitioning = st.isBuffering || st.isResolvingStream
+
+        val activitySnapshot = LiveActivityItem.MediaActivity(
+            packageName = context.packageName,
+            appName = "Island Music",
+            title = track.title,
+            artist = track.artist.ifBlank { "Online Music" },
+            albumArtBytes = if (cachedArtVideoId == track.videoId) cachedArtBytes else null,
+            isPlaying = isPlaying,
+            positionMs = posMs.coerceAtLeast(0L),
+            durationMs = durMs.coerceAtLeast(1L),
+            accentColorArgb = cachedAccentArgb,
+            shuffleEnabled = st.shuffleEnabled,
+            repeatMode = st.repeatMode.ordinal,
+            outputDeviceName = "Island Music",
+            volumeLevel = curVol,
+            maxVolume = maxVol
+        )
+
+        // Always keep Now Playing tab populated (so Pause / Stop / Next never blanks out the screen!)
+        coordinator.updateNowPlayingSnapshot(activitySnapshot)
+
+        // Only keep the collapsed Dynamic Island music pill visible while playing or switching tracks
+        // (or temporarily while the expanded media card is actively open).
+        val inExpandedPlayer = coordinator.uiState.value.presentationMode ==
+            com.island.dynamic.domain.model.IslandPresentationMode.EXPANDED_ACTIVITY
+        if (!isPlaying && !isTransitioning && !inExpandedPlayer) {
+            removeOwnIslandActivityIfOwned()
+            return
+        }
 
         if (cachedArtVideoId != track.videoId && track.thumbnailUrl.isNotBlank()) {
             cachedArtVideoId = track.videoId
@@ -877,52 +900,36 @@ class OnlineMusicManager @Inject constructor(
                 if (bmp != null && _state.value.currentTrack?.videoId == track.videoId) {
                     cachedArtBytes = Formatters.bitmapToCompressedBytes(bmp, maxDimensionPx = 192)
                     val curSt = _state.value
+                    val updatedArtActivity = LiveActivityItem.MediaActivity(
+                        packageName = context.packageName,
+                        appName = "Island Music",
+                        title = track.title,
+                        artist = track.artist.ifBlank { "Online Music" },
+                        albumArtBytes = cachedArtBytes,
+                        isPlaying = curSt.isPlaying,
+                        positionMs = curSt.positionMs,
+                        durationMs = curSt.durationMs.coerceAtLeast(1L),
+                        accentColorArgb = cachedAccentArgb,
+                        shuffleEnabled = curSt.shuffleEnabled,
+                        repeatMode = curSt.repeatMode.ordinal,
+                        outputDeviceName = "Island Music",
+                        volumeLevel = curVol,
+                        maxVolume = maxVol
+                    )
+                    coordinator.updateNowPlayingSnapshot(updatedArtActivity)
                     val stillExpanded = coordinator.uiState.value.presentationMode ==
                         com.island.dynamic.domain.model.IslandPresentationMode.EXPANDED_ACTIVITY
-                    if (!curSt.isPlaying && !stillExpanded) {
+                    val stillTransitioning = curSt.isBuffering || curSt.isResolvingStream
+                    if (!curSt.isPlaying && !stillTransitioning && !stillExpanded) {
                         removeOwnIslandActivityIfOwned()
                         return@launch
                     }
-                    coordinator.upsertLiveActivity(
-                        LiveActivityItem.MediaActivity(
-                            packageName = context.packageName,
-                            appName = "Island Music",
-                            title = track.title,
-                            artist = track.artist.ifBlank { "Online Music" },
-                            albumArtBytes = cachedArtBytes,
-                            isPlaying = curSt.isPlaying,
-                            positionMs = curSt.positionMs,
-                            durationMs = curSt.durationMs.coerceAtLeast(1L),
-                            accentColorArgb = cachedAccentArgb,
-                            shuffleEnabled = curSt.shuffleEnabled,
-                            repeatMode = curSt.repeatMode.ordinal,
-                            outputDeviceName = "Island Music",
-                            volumeLevel = curVol,
-                            maxVolume = maxVol
-                        )
-                    )
+                    coordinator.upsertLiveActivity(updatedArtActivity)
                 }
             }
         }
 
-        coordinator.upsertLiveActivity(
-            LiveActivityItem.MediaActivity(
-                packageName = context.packageName,
-                appName = "Island Music",
-                title = track.title,
-                artist = track.artist.ifBlank { "Online Music" },
-                albumArtBytes = if (cachedArtVideoId == track.videoId) cachedArtBytes else null,
-                isPlaying = isPlaying,
-                positionMs = posMs.coerceAtLeast(0L),
-                durationMs = durMs.coerceAtLeast(1L),
-                accentColorArgb = cachedAccentArgb,
-                shuffleEnabled = st.shuffleEnabled,
-                repeatMode = st.repeatMode.ordinal,
-                outputDeviceName = "Island Music",
-                volumeLevel = curVol,
-                maxVolume = maxVol
-            )
-        )
+        coordinator.upsertLiveActivity(activitySnapshot)
     }
 
     private fun removeOwnIslandActivityIfOwned() {

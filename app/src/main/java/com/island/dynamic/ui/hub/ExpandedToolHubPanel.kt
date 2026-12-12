@@ -184,7 +184,11 @@ fun ExpandedToolHubPanel(
                 }
 
                 IconButton(
-                    onClick = { searchOpen = !searchOpen; if (!searchOpen) globalQuery = "" },
+                    onClick = {
+                        searchOpen = !searchOpen
+                        hub.coordinator.setHubKeyboardRequested(searchOpen)
+                        if (!searchOpen) globalQuery = ""
+                    },
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(

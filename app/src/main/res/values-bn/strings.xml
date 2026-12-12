@@ -175,7 +175,7 @@
     <string name="song_finder_listening_hint">আশেপাশের গান বা গজল শুনছে…</string>
     <string name="song_finder_matching_hint">গান বা গজলটি শনাক্ত করা হচ্ছে…</string>
     <string name="song_finder_tap_to_stop">থামাতে আবার মাঝখানে ট্যাপ করুন</string>
-    <string name="song_finder_desc_hint">আশেপাশে বাজা গান বা গজল শুনে খুঁজে বের করে অনলাইনে প্লে বা ডাউনলোড করুন</string>
+    <string name="song_finder_desc_hint">এই ফোনের (Facebook, TikTok, YouTube) বা আশেপাশে বাজা গান ও গজল শনাক্ত করে — চিনলেই অটো বন্ধ হয়ে সামনে আসে</string>
     <string name="song_finder_fetching_stream">প্লে ও ডাউনলোড লিংক খোঁজা হচ্ছে…</string>
     <string name="song_finder_play_btn">প্লে করুন</string>
     <string name="song_finder_pause_btn">পজ</string>
@@ -198,4 +198,8 @@
     <string name="song_finder_voice_gojol_full_btn">লোকাল বাংলা গজল? কথা শুনে খুঁজুন</string>
     <string name="song_finder_match_detected_badge">শনাক্ত হয়েছে • অটো-স্টপ সম্পন্ন</string>
     <string name="song_finder_match_lyrics_badge">গজল / লিরিক্স ম্যাচ পাওয়া গেছে</string>
+    <string name="song_finder_source_mic">মাইক ও স্পিকার</string>
+    <string name="song_finder_source_phone">ফোন অডিও</string>
+    <string name="song_finder_phone_listening">ফোনের ভেতরের অডিও শুনছে… চিনলেই অটো বন্ধ হবে</string>
+    <string name="song_finder_desc_phone_hint">Facebook Reels, TikTok, YouTube বা হেডফোনে চলা গান ও গজল সরাসরি শনাক্ত করে — চিনলেই অটো বন্ধ হয়</string>
 </resources>

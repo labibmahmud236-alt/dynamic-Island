@@ -51,6 +51,7 @@ class IslandStateCoordinator @Inject constructor(
 
     private val activitiesMap = ConcurrentHashMap<String, LiveActivityItem>()
     private var activityRotationOffset = 0
+    private var dismissedMediaSignature: String? = null
 
     private var bannerAutoCollapseJob: Job? = null
     private var transientEventCollapseJobs = ConcurrentHashMap<String, Job>()
@@ -114,12 +115,54 @@ class IslandStateCoordinator @Inject constructor(
     }
 
     fun upsertLiveActivity(item: LiveActivityItem, autoExpandBanner: Boolean = false) {
+        if (item is LiveActivityItem.MediaActivity) {
+            updateNowPlayingSnapshot(item)
+        }
         activitiesMap[item.id] = item
         if (autoExpandBanner || item is LiveActivityItem.CallActivity) {
             activityRotationOffset = 0
         }
         recomputeActivities(preferredMode = if (autoExpandBanner) IslandPresentationMode.EXPANDED_ACTIVITY else null)
         ensureTimerTickerIfNeeded()
+    }
+
+    /**
+     * Keeps the Now Playing tool tab populated when playback is paused, stopped, or switching
+     * tracks (Next/Previous) WITHOUT letting paused/stopped icons linger on the collapsed pill.
+     */
+    fun updateNowPlayingSnapshot(media: LiveActivityItem.MediaActivity) {
+        val (nextMedia, nextDismissed) = resolveNowPlayingUpdate(
+            current = _uiState.value.nowPlayingMedia,
+            incoming = media,
+            dismissedSignature = dismissedMediaSignature
+        )
+        dismissedMediaSignature = nextDismissed
+        _uiState.update { it.copy(nowPlayingMedia = nextMedia) }
+    }
+
+    /**
+     * Marks any currently shown Now Playing track as paused instead of making it vanish
+     * abruptly when a media player stops or resets its session during track change.
+     */
+    fun markNowPlayingPausedIfActive() {
+        _uiState.update { st ->
+            val cur = st.nowPlayingMedia ?: return@update st
+            if (cur.isPlaying) st.copy(nowPlayingMedia = cur.copy(isPlaying = false)) else st
+        }
+    }
+
+    /**
+     * Explicitly dismisses the paused/stopped Now Playing card when the user taps the corner `×` button.
+     */
+    fun dismissNowPlayingMedia() {
+        val cur = _uiState.value.nowPlayingMedia
+            ?: (activitiesMap["media_active"] as? LiveActivityItem.MediaActivity)
+        if (cur != null) {
+            dismissedMediaSignature = mediaSignature(cur)
+        }
+        activitiesMap.remove("media_active")
+        _uiState.update { it.copy(nowPlayingMedia = null) }
+        recomputeActivities()
     }
 
     fun removeLiveActivity(id: String) {
@@ -266,6 +309,7 @@ class IslandStateCoordinator @Inject constructor(
                     is LiveActivityItem.ExternalLiveActivity -> when (primary.id) {
                         "recorder_active" -> HubToolId.RECORDER
                         "converter_batch" -> HubToolId.FILES_CONVERTER
+                        "song_finder_active" -> HubToolId.SONG_FINDER
                         else -> null
                     }
                     else -> null
@@ -349,9 +393,12 @@ class IslandStateCoordinator @Inject constructor(
         is LiveActivityItem.MediaActivity -> HubToolId.NOW_PLAYING
         is LiveActivityItem.TimerActivity -> HubToolId.TIMER
         is LiveActivityItem.ExternalLiveActivity -> {
-            if (item.id == "converter_batch") HubToolId.FILES_CONVERTER
-            else if (item.id == "recorder_active") HubToolId.RECORDER
-            else null
+            when (item.id) {
+                "converter_batch" -> HubToolId.FILES_CONVERTER
+                "recorder_active" -> HubToolId.RECORDER
+                "song_finder_active" -> HubToolId.SONG_FINDER
+                else -> null
+            }
         }
         else -> null
     }
@@ -369,6 +416,7 @@ class IslandStateCoordinator @Inject constructor(
                 presentationMode = IslandPresentationMode.EXPANDED_HUB,
                 activeHubTool = chosen,
                 hubOpenInSettings = openSettings,
+                hubKeyboardRequested = false,
                 activeBannerNotification = null,
                 replyInputTargetKey = null
             )
@@ -380,9 +428,14 @@ class IslandStateCoordinator @Inject constructor(
             it.copy(
                 presentationMode = IslandPresentationMode.EXPANDED_HUB,
                 activeHubTool = tool,
-                hubOpenInSettings = false
+                hubOpenInSettings = false,
+                hubKeyboardRequested = false
             )
         }
+    }
+
+    fun setHubKeyboardRequested(requested: Boolean) {
+        _uiState.update { if (it.hubKeyboardRequested == requested) it else it.copy(hubKeyboardRequested = requested) }
     }
 
     fun openExpandedHub(tool: HubToolId? = null) = openHub(tool)
@@ -417,13 +470,27 @@ class IslandStateCoordinator @Inject constructor(
     }
 
     fun updateMediaPosition(positionMs: Long) {
-        val current = activitiesMap["media_active"] as? LiveActivityItem.MediaActivity ?: return
-        upsertLiveActivity(current.copy(positionMs = positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(1L))))
+        val current = activitiesMap["media_active"] as? LiveActivityItem.MediaActivity
+        if (current != null) {
+            upsertLiveActivity(current.copy(positionMs = positionMs.coerceIn(0L, current.durationMs.coerceAtLeast(1L))))
+        } else {
+            _uiState.update { st ->
+                val sticky = st.nowPlayingMedia ?: return@update st
+                st.copy(nowPlayingMedia = sticky.copy(positionMs = positionMs.coerceIn(0L, sticky.durationMs.coerceAtLeast(1L))))
+            }
+        }
     }
 
     fun updateMediaVolume(level: Int, maxLevel: Int) {
-        val current = activitiesMap["media_active"] as? LiveActivityItem.MediaActivity ?: return
-        upsertLiveActivity(current.copy(volumeLevel = level, maxVolume = maxLevel.coerceAtLeast(1)))
+        val current = activitiesMap["media_active"] as? LiveActivityItem.MediaActivity
+        if (current != null) {
+            upsertLiveActivity(current.copy(volumeLevel = level, maxVolume = maxLevel.coerceAtLeast(1)))
+        } else {
+            _uiState.update { st ->
+                val sticky = st.nowPlayingMedia ?: return@update st
+                st.copy(nowPlayingMedia = sticky.copy(volumeLevel = level, maxVolume = maxLevel.coerceAtLeast(1)))
+            }
+        }
     }
 
     fun onSwipeHorizontalIsland(isSwipeRight: Boolean) {
@@ -518,6 +585,7 @@ class IslandStateCoordinator @Inject constructor(
                 primaryActivity = effectivePrimary,
                 secondaryActivity = effectiveSecondary,
                 presentationMode = target,
+                hubKeyboardRequested = false,
                 activeBannerNotification = null,
                 replyInputTargetKey = null
             )
@@ -591,7 +659,9 @@ class IslandStateCoordinator @Inject constructor(
             handler.invoke(command, value)
         } else {
             // Fallback local update for demo Fake Music player
-            val current = activitiesMap["media_active"] as? LiveActivityItem.MediaActivity ?: return
+            val current = (activitiesMap["media_active"] as? LiveActivityItem.MediaActivity)
+                ?: _uiState.value.nowPlayingMedia
+                ?: return
             val updated = when (command) {
                 MediaCommand.PLAY_PAUSE -> current.copy(isPlaying = !current.isPlaying)
                 MediaCommand.NEXT -> current.copy(positionMs = 0L)
@@ -836,6 +906,8 @@ class IslandStateCoordinator @Inject constructor(
         activitiesMap.keys
             .filter { it == "call_active" || it == "media_active" || it == "charging_active" || it == "nav_active" || it == "ride_active" || it.startsWith("demo_") || it.startsWith("timer_") }
             .forEach { activitiesMap.remove(it) }
+        dismissedMediaSignature = null
+        _uiState.update { it.copy(nowPlayingMedia = null) }
         _uiState.value.notifications
             .filter { it.key.startsWith("demo_") }
             .forEach { notificationRepository.removeNotification(it.key, cancelOnSystem = false) }
@@ -904,5 +976,31 @@ class IslandStateCoordinator @Inject constructor(
             endHour = settings.dndEndHour,
             endMinute = settings.dndEndMinute
         )
+    }
+
+    companion object {
+        fun mediaSignature(media: LiveActivityItem.MediaActivity): String =
+            "${media.packageName}|${media.title.trim()}"
+
+        /**
+         * Pure state-transition rule for sticky `Now Playing` retention:
+         * - Playing media always clears any prior `×` dismissal and appears immediately.
+         * - Paused/stopped media stays visible in `Now Playing` (for resume or Next/Prev)
+         *   UNLESS the user explicitly tapped `×` to dismiss that exact track.
+         */
+        fun resolveNowPlayingUpdate(
+            current: LiveActivityItem.MediaActivity?,
+            incoming: LiveActivityItem.MediaActivity,
+            dismissedSignature: String?
+        ): Pair<LiveActivityItem.MediaActivity?, String?> {
+            val sig = mediaSignature(incoming)
+            if (incoming.isPlaying) {
+                return incoming to null
+            }
+            if (dismissedSignature != null && dismissedSignature == sig) {
+                return current to dismissedSignature
+            }
+            return incoming to dismissedSignature
+        }
     }
 }

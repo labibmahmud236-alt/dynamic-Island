@@ -1,6 +1,8 @@
 package com.island.dynamic.ui.hub.tools
 
 import android.Manifest
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
 import android.widget.Toast
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,7 +58,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +71,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -93,6 +97,7 @@ import com.island.dynamic.tools.hub.ToolHubManager
 import com.island.dynamic.tools.music.ArtworkCache
 import com.island.dynamic.tools.music.MusicFormatUtils
 import com.island.dynamic.tools.music.RecognizedSongItem
+import com.island.dynamic.tools.music.SongCaptureSource
 import com.island.dynamic.tools.music.SongFinderPhase
 import com.island.dynamic.tools.music.getOnlineMusicManager
 import com.island.dynamic.tools.music.getSongRecognizerManager
@@ -100,8 +105,10 @@ import com.island.dynamic.ui.hub.CrestActionHeader
 import com.island.dynamic.ui.hub.CrestCard
 import com.island.dynamic.ui.hub.CrestTokens
 import com.island.dynamic.ui.hub.LocalCrestPalette
+import com.island.dynamic.ui.hub.LocalIsOverlaySurface
 import com.island.dynamic.ui.hub.hasRuntimePermission
 import com.island.dynamic.ui.hub.launchOverlayHubAction
+import kotlinx.coroutines.delay
 
 /**
  * Dual-Engine Ambient Song & Gojol Finder inside the Dynamic Island Tool-Hub.
@@ -123,30 +130,66 @@ fun SongFinderTab(
 ) {
     val context = LocalContext.current
     val palette = LocalCrestPalette.current
+    val isOverlay = LocalIsOverlaySurface.current
     val recognizer = remember(context) { getSongRecognizerManager(context) }
     val musicManager = remember(context) { getOnlineMusicManager(context) }
 
     val state by recognizer.state.collectAsState()
     val musicState by musicManager.state.collectAsState()
+    val hubUiState by hub.coordinator.uiState.collectAsState()
     val scrollState = rememberScrollState()
     var lyricsQuery by remember { mutableStateOf("") }
-    var pendingVoiceAfterPerm by remember { mutableStateOf(false) }
+    var pendingPermAction by remember { mutableStateOf(0) } // 0=none, 1=mic, 2=voice, 3=phoneInternal
+    var pendingLyricsFocus by remember { mutableStateOf(false) }
+    val lyricsFocusRequester = remember { FocusRequester() }
+    val internalSupported = remember { recognizer.isInternalAudioSupported() }
 
     val hasRegistry = LocalActivityResultRegistryOwner.current != null
-    val micPermLauncher = if (hasRegistry) {
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                if (pendingVoiceAfterPerm) {
-                    pendingVoiceAfterPerm = false
-                    recognizer.startVoiceLyricsRecognition("bn-BD")
-                } else {
-                    recognizer.startListening()
-                }
-            } else {
-                pendingVoiceAfterPerm = false
+    val internalAudioProjLauncher = if (hasRegistry) {
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val data = res.data
+            if (res.resultCode == Activity.RESULT_OK && data != null) {
+                recognizer.startInternalAudioCapture(res.resultCode, data)
             }
         }
     } else null
+
+    val triggerInternalAudioCapture: () -> Unit = {
+        hub.coordinator.setHubKeyboardRequested(false)
+        if (internalAudioProjLauncher != null) {
+            val mpm = context.getSystemService(MediaProjectionManager::class.java)
+            mpm?.createScreenCaptureIntent()?.let { internalAudioProjLauncher.launch(it) }
+        } else {
+            launchOverlayHubAction(
+                context = context,
+                tool = HubToolId.SONG_FINDER,
+                action = HubOverlayAction.START_SONG_INTERNAL_AUDIO,
+                onCollapse = onCollapse
+            )
+        }
+    }
+
+    val micPermLauncher = if (hasRegistry) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val next = pendingPermAction
+            pendingPermAction = 0
+            if (granted) {
+                when (next) {
+                    2 -> recognizer.startVoiceLyricsRecognition("bn-BD")
+                    3 -> triggerInternalAudioCapture()
+                    else -> recognizer.startListening()
+                }
+            }
+        }
+    } else null
+
+    LaunchedEffect(pendingLyricsFocus, hubUiState.hubKeyboardRequested) {
+        if (pendingLyricsFocus && hubUiState.hubKeyboardRequested) {
+            delay(90L)
+            runCatching { lyricsFocusRequester.requestFocus() }
+            pendingLyricsFocus = false
+        }
+    }
 
     LaunchedEffect(state.actionMessage) {
         val msg = state.actionMessage
@@ -169,11 +212,12 @@ fun SongFinderTab(
     val isActive = isAcousticListening || isVoiceListening || isMatching
     val showResultFrontAndCenter = !isActive && state.phase == SongFinderPhase.FOUND && state.currentResult != null
 
-    val ensureMicAndRun: (Boolean, () -> Unit) -> Unit = { isVoice, action ->
+    val ensureMicAndRun: (Int, () -> Unit) -> Unit = { actionCode, action ->
+        hub.coordinator.setHubKeyboardRequested(false)
         if (hasRuntimePermission(context, Manifest.permission.RECORD_AUDIO)) {
             action()
         } else if (micPermLauncher != null) {
-            pendingVoiceAfterPerm = isVoice
+            pendingPermAction = actionCode
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
             launchOverlayHubAction(
@@ -187,13 +231,24 @@ fun SongFinderTab(
 
     val onStartAcousticListen: () -> Unit = {
         if (!isActive) {
-            ensureMicAndRun(false) { recognizer.startListening() }
+            if (state.captureSource == SongCaptureSource.PHONE_INTERNAL_AUDIO && internalSupported) {
+                ensureMicAndRun(3) { triggerInternalAudioCapture() }
+            } else {
+                ensureMicAndRun(1) { recognizer.startListening() }
+            }
+        }
+    }
+
+    val onStartPhoneAudioListen: () -> Unit = {
+        if (!isActive && internalSupported) {
+            recognizer.setCaptureSource(SongCaptureSource.PHONE_INTERNAL_AUDIO)
+            ensureMicAndRun(3) { triggerInternalAudioCapture() }
         }
     }
 
     val onStartVoiceGojolMatch: () -> Unit = {
         if (!isActive) {
-            ensureMicAndRun(true) { recognizer.startVoiceLyricsRecognition("bn-BD") }
+            ensureMicAndRun(2) { recognizer.startVoiceLyricsRecognition("bn-BD") }
         }
     }
 
@@ -253,7 +308,72 @@ fun SongFinderTab(
                 }
             )
 
-            // Compact "Listen Again" & "Bangla Gojol Voice" bar right below the detected track
+            // Compact "Listen Again", "Phone Audio", & "Bangla Gojol Voice" controls right below the detected track
+            if (internalSupported) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CrestTokens.CardDark)
+                        .border(1.dp, CrestTokens.BorderDark, RoundedCornerShape(10.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val isPhoneMode = state.captureSource == SongCaptureSource.PHONE_INTERNAL_AUDIO
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (!isPhoneMode) palette.activePillBg else Color.Transparent)
+                            .clickable { recognizer.setCaptureSource(SongCaptureSource.MIC_AND_SPEAKER) }
+                            .padding(vertical = 5.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = if (!isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.song_finder_source_mic),
+                            color = if (!isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (!isPhoneMode) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isPhoneMode) palette.activePillBg else Color.Transparent)
+                            .clickable { recognizer.setCaptureSource(SongCaptureSource.PHONE_INTERNAL_AUDIO) }
+                            .padding(vertical = 5.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneAndroid,
+                            contentDescription = null,
+                            tint = if (isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.song_finder_source_phone),
+                            color = if (isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isPhoneMode) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -336,6 +456,7 @@ fun SongFinderTab(
                     Text(
                         text = when {
                             isVoiceListening -> stringResource(R.string.song_finder_voice_listening_hint)
+                            isAcousticListening && state.isUsingInternalAudio -> stringResource(R.string.song_finder_phone_listening)
                             isAcousticListening -> stringResource(R.string.song_finder_auto_stop_listening)
                             isMatching -> stringResource(R.string.song_finder_matching_hint)
                             else -> stringResource(R.string.song_finder_tap_to_identify)
@@ -355,23 +476,6 @@ fun SongFinderTab(
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (isAcousticListening) {
-                        val progress by animateFloatAsState(
-                            targetValue = (state.elapsedSec.toFloat() / state.maxSec.coerceAtLeast(1)).coerceIn(0.05f, 1f),
-                            animationSpec = tween(300),
-                            label = "listen_progress"
-                        )
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            color = palette.activePillBg,
-                            trackColor = CrestTokens.CardElevated,
-                            modifier = Modifier
-                                .fillMaxWidth(0.75f)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(99.dp))
                         )
                     }
 
@@ -400,8 +504,79 @@ fun SongFinderTab(
                             )
                         }
                     } else {
+                        if (internalSupported) {
+                            // 2-mode capture source switcher: Speaker/Nearby vs Direct Phone Audio (Facebook/TikTok/YouTube/Headphones)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(CrestTokens.CardElevated)
+                                    .border(1.dp, CrestTokens.BorderDark, RoundedCornerShape(11.dp))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                val isPhoneMode = state.captureSource == SongCaptureSource.PHONE_INTERNAL_AUDIO
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (!isPhoneMode) palette.activePillBg else Color.Transparent)
+                                        .clickable { recognizer.setCaptureSource(SongCaptureSource.MIC_AND_SPEAKER) }
+                                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = null,
+                                        tint = if (!isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.song_finder_source_mic),
+                                        color = if (!isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (!isPhoneMode) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isPhoneMode) palette.activePillBg else Color.Transparent)
+                                        .clickable { recognizer.setCaptureSource(SongCaptureSource.PHONE_INTERNAL_AUDIO) }
+                                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = if (isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.song_finder_source_phone),
+                                        color = if (isPhoneMode) palette.activePillFg else CrestTokens.TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isPhoneMode) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
-                            text = stringResource(R.string.song_finder_desc_hint),
+                            text = if (state.captureSource == SongCaptureSource.PHONE_INTERNAL_AUDIO && internalSupported) {
+                                stringResource(R.string.song_finder_desc_phone_hint)
+                            } else {
+                                stringResource(R.string.song_finder_desc_hint)
+                            },
                             color = CrestTokens.TextMuted,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center
@@ -472,7 +647,7 @@ fun SongFinderTab(
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(CrestTokens.CardElevated)
                                 .clickable(onClick = onStartAcousticListen)
-                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                                .padding(vertical = 6.dp, horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -486,17 +661,48 @@ fun SongFinderTab(
                             Text(
                                 text = stringResource(R.string.song_finder_retry_btn),
                                 color = CrestTokens.TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        if (internalSupported && state.captureSource != SongCaptureSource.PHONE_INTERNAL_AUDIO) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(palette.accentBlue.copy(alpha = 0.18f))
+                                    .border(1.dp, palette.accentBlue.copy(alpha = 0.4f), RoundedCornerShape(9.dp))
+                                    .clickable(onClick = onStartPhoneAudioListen)
+                                    .padding(vertical = 6.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = palette.accentBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.song_finder_source_phone),
+                                    color = palette.accentBlue,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier
-                                .weight(1.3f)
+                                .weight(1.15f)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(palette.activePillBg)
                                 .clickable(onClick = onStartVoiceGojolMatch)
-                                .padding(vertical = 6.dp, horizontal = 8.dp),
+                                .padding(vertical = 6.dp, horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -510,9 +716,10 @@ fun SongFinderTab(
                             Text(
                                 text = stringResource(R.string.song_finder_voice_gojol_btn),
                                 color = palette.activePillFg,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -584,7 +791,14 @@ fun SongFinderTab(
                         tint = CrestTokens.TextMuted,
                         modifier = Modifier.size(16.dp)
                     )
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = isOverlay && !hubUiState.hubKeyboardRequested) {
+                                pendingLyricsFocus = true
+                                hub.coordinator.setHubKeyboardRequested(true)
+                            }
+                    ) {
                         if (lyricsQuery.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.song_finder_lyrics_placeholder),
@@ -597,14 +811,20 @@ fun SongFinderTab(
                         BasicTextField(
                             value = lyricsQuery,
                             onValueChange = { lyricsQuery = it },
+                            enabled = !isOverlay || hubUiState.hubKeyboardRequested,
                             singleLine = true,
                             textStyle = TextStyle(color = CrestTokens.TextPrimary, fontSize = 12.sp),
                             cursorBrush = SolidColor(palette.activePillBg),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
-                                onSearch = { recognizer.searchByHeardLine(lyricsQuery) }
+                                onSearch = {
+                                    hub.coordinator.setHubKeyboardRequested(false)
+                                    recognizer.searchByHeardLine(lyricsQuery)
+                                }
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(lyricsFocusRequester)
                         )
                     }
                     if (lyricsQuery.isNotEmpty()) {

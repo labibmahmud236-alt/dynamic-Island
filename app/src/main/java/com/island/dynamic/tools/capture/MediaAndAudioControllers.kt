@@ -1,5 +1,6 @@
 package com.island.dynamic.tools.capture
 
+import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +9,9 @@ import android.app.WallpaperManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -383,12 +386,17 @@ class ScreenCaptureService : Service() {
     @Inject lateinit var crashLogger: CrashLogger
     @Inject lateinit var coordinator: IslandStateCoordinator
     @Inject lateinit var manager: CaptureAndRecorderManager
+    @Inject lateinit var songRecognizerManager: com.island.dynamic.tools.music.SongRecognizerManager
 
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var recorder: MediaRecorder? = null
     private var currentOutFile: File? = null
+
+    private var songAudioProjection: MediaProjection? = null
+    private var songAudioProjectionCallback: MediaProjection.Callback? = null
+    private var songListenActive: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -429,6 +437,93 @@ class ScreenCaptureService : Service() {
                 } else {
                     stopSelf()
                 }
+            }
+            ACTION_START_INTERNAL_AUDIO_LISTEN -> {
+                createChannel()
+                val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_island_notification)
+                    .setContentTitle("Song & Gojol Finder")
+                    .setContentText("Listening to phone audio (auto-stops when detected)…")
+                    .setOngoing(true)
+                    .build()
+                val hasMicPerm = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val fgsStarted = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPerm) {
+                        startForeground(
+                            NOTIF_ID,
+                            notif,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        )
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                    } else {
+                        startForeground(NOTIF_ID, notif)
+                    }
+                    true
+                }.getOrElse { err ->
+                    crashLogger.logError("SongFinderAudio", "startForeground failed for internal audio", err)
+                    false
+                }
+                if (!fgsStarted) {
+                    songRecognizerManager.onInternalAudioProjectionFailed(
+                        "Unable to start internal audio capture service. Try Mic / Speaker mode."
+                    )
+                    stopSongListenSession()
+                    return START_NOT_STICKY
+                }
+                val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_DATA_INTENT, Intent::class.java)
+                } else {
+                    intent.getParcelableExtra(EXTRA_DATA_INTENT)
+                }
+                if (data != null && code == Activity.RESULT_OK && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startSongInternalAudioProjection(code, data)
+                } else {
+                    songRecognizerManager.onInternalAudioProjectionFailed(
+                        "Phone audio capture permission was not granted."
+                    )
+                    stopSongListenSession()
+                }
+            }
+            ACTION_START_MIC_LISTEN -> {
+                // Keep a short-lived microphone foreground service active while listening from the
+                // floating overlay so Android 11–15 / HyperOS never silences mic input over TikTok/FB!
+                if (recorder != null) return START_NOT_STICKY
+                val hasMicPerm = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasMicPerm) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                createChannel()
+                val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_island_notification)
+                    .setContentTitle("Song & Gojol Finder")
+                    .setContentText("Listening for song or gojol…")
+                    .setOngoing(true)
+                    .build()
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                    } else {
+                        startForeground(NOTIF_ID, notif)
+                    }
+                    songListenActive = true
+                }.onFailure { err ->
+                    crashLogger.logInfo("SongFinderMic", "Optional mic FGS skipped: ${err.message}")
+                    stopSelf()
+                }
+            }
+            ACTION_STOP_SONG_LISTEN -> {
+                stopSongListenSession()
             }
             ACTION_STOP_RECORD -> {
                 stopRecordingAndSelf()
@@ -570,7 +665,50 @@ class ScreenCaptureService : Service() {
         stopSelf()
     }
 
+    private fun startSongInternalAudioProjection(resultCode: Int, data: Intent) {
+        releaseSongAudioProjection()
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val proj = runCatching { mpm?.getMediaProjection(resultCode, data) }.getOrNull()
+        if (proj == null) {
+            songRecognizerManager.onInternalAudioProjectionFailed(
+                "Could not initialize phone audio capture. Try Mic / Speaker mode."
+            )
+            stopSongListenSession()
+            return
+        }
+        songAudioProjection = proj
+        songListenActive = true
+        val cb = object : MediaProjection.Callback() {
+            override fun onStop() {
+                songRecognizerManager.onInternalAudioProjectionStoppedExternally()
+                stopSongListenSession()
+            }
+        }
+        songAudioProjectionCallback = cb
+        runCatching {
+            proj.registerCallback(cb, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+        songRecognizerManager.onInternalAudioProjectionReady(proj)
+    }
+
+    private fun releaseSongAudioProjection() {
+        runCatching { songAudioProjectionCallback?.let { songAudioProjection?.unregisterCallback(it) } }
+        songAudioProjectionCallback = null
+        runCatching { songAudioProjection?.stop() }
+        songAudioProjection = null
+    }
+
+    private fun stopSongListenSession() {
+        songListenActive = false
+        releaseSongAudioProjection()
+        if (recorder == null && virtualDisplay == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
     override fun onDestroy() {
+        releaseSongAudioProjection()
         runCatching { recorder?.release() }
         runCatching { virtualDisplay?.release() }
         runCatching { projection?.stop() }
@@ -588,6 +726,9 @@ class ScreenCaptureService : Service() {
         const val ACTION_START_RECORD = "com.island.dynamic.CAPTURE_START"
         const val ACTION_SCREENSHOT_ONCE = "com.island.dynamic.CAPTURE_SHOT_ONCE"
         const val ACTION_STOP_RECORD = "com.island.dynamic.CAPTURE_STOP"
+        const val ACTION_START_INTERNAL_AUDIO_LISTEN = "com.island.dynamic.SONG_INTERNAL_AUDIO_START"
+        const val ACTION_START_MIC_LISTEN = "com.island.dynamic.SONG_MIC_LISTEN_START"
+        const val ACTION_STOP_SONG_LISTEN = "com.island.dynamic.SONG_LISTEN_STOP"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA_INTENT = "result_data"
         const val EXTRA_FPS = "fps"

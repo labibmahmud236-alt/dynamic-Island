@@ -190,6 +190,7 @@ private fun DynamicIslandRoot(
 
     var pendingRecordFps by remember { mutableIntStateOf(30) }
     var pendingRecordMic by remember { mutableStateOf(false) }
+    var launchedSongInternalAudioFromOverlay by remember { mutableStateOf(false) }
 
     val convertFilesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -251,6 +252,18 @@ private fun DynamicIslandRoot(
             )
         }
     }
+    val songInternalAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        val fromOverlay = launchedSongInternalAudioFromOverlay
+        launchedSongInternalAudioFromOverlay = false
+        if (res.resultCode == Activity.RESULT_OK && data != null) {
+            com.island.dynamic.tools.music.getSongRecognizerManager(baseContext)
+                .startInternalAudioCapture(res.resultCode, data)
+            if (fromOverlay) {
+                (baseContext as? Activity)?.moveTaskToBack(true)
+            }
+        }
+    }
     val runtimePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             mainViewModel.toolHubManager.refreshCalendarEvents()
@@ -289,6 +302,11 @@ private fun DynamicIslandRoot(
                 pendingRecordMic = incomingIntent.getBooleanExtra("hub_record_mic", false)
                 val mpm = baseContext.getSystemService(MediaProjectionManager::class.java)
                 mpm?.createScreenCaptureIntent()?.let { screenRecordLauncher.launch(it) }
+            }
+            HubOverlayAction.START_SONG_INTERNAL_AUDIO -> {
+                launchedSongInternalAudioFromOverlay = true
+                val mpm = baseContext.getSystemService(MediaProjectionManager::class.java)
+                mpm?.createScreenCaptureIntent()?.let { songInternalAudioLauncher.launch(it) }
             }
             HubOverlayAction.REQUEST_MIC_PERMISSION -> runtimePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             HubOverlayAction.REQUEST_CAMERA_PERMISSION -> runtimePermissionLauncher.launch(Manifest.permission.CAMERA)

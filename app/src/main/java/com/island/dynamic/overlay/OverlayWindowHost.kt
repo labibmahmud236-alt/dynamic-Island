@@ -703,8 +703,14 @@ class OverlayWindowHost @Inject constructor(
             contentHpx + padPx + topGlowPadPx
         }
 
+        // Keep Song & Gojol Finder non-focusable unless the user explicitly taps a text field,
+        // so opening Song Finder over Facebook Reels / TikTok / YouTube never steals window focus
+        // and never auto-pauses the playing video!
+        val keepNonFocusableForSongFinder = state.presentationMode == IslandPresentationMode.EXPANDED_HUB &&
+            state.activeHubTool == com.island.dynamic.domain.model.HubToolId.SONG_FINDER &&
+            !state.hubKeyboardRequested
         val needsKeyboard = state.replyInputTargetKey != null ||
-            state.presentationMode == IslandPresentationMode.EXPANDED_HUB
+            (state.presentationMode == IslandPresentationMode.EXPANDED_HUB && !keepNonFocusableForSongFinder)
 
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN

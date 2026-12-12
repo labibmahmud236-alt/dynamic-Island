@@ -175,7 +175,7 @@
     <string name="song_finder_listening_hint">Listening to nearby audio…</string>
     <string name="song_finder_matching_hint">Identifying song or gojol…</string>
     <string name="song_finder_tap_to_stop">Tap the orb again to stop listening</string>
-    <string name="song_finder_desc_hint">Hears songs &amp; gojols playing nearby, then lets you Play Online or Download</string>
+    <string name="song_finder_desc_hint">Detects songs &amp; gojols playing on this phone (Facebook, TikTok, YouTube) or nearby speakers — auto-stops as soon as found</string>
     <string name="song_finder_fetching_stream">Finding playable stream &amp; download link…</string>
     <string name="song_finder_play_btn">Play</string>
     <string name="song_finder_pause_btn">Pause</string>
@@ -198,4 +198,8 @@
     <string name="song_finder_voice_gojol_full_btn">Local Bangla Gojol? Match by Voice</string>
     <string name="song_finder_match_detected_badge">Song Detected • Auto-Stopped</string>
     <string name="song_finder_match_lyrics_badge">Found via Gojol / Lyrics Match</string>
+    <string name="song_finder_source_mic">Mic &amp; Speaker</string>
+    <string name="song_finder_source_phone">Phone Audio</string>
+    <string name="song_finder_phone_listening">Listening to phone audio… auto-stops when detected</string>
+    <string name="song_finder_desc_phone_hint">Direct internal audio capture for Facebook Reels, TikTok, YouTube &amp; headphones — auto-stops instantly when detected</string>
 </resources>

@@ -2,12 +2,18 @@ package com.island.dynamic.tools.music
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -16,8 +22,18 @@ import android.os.VibratorManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.island.dynamic.MainActivity
+import com.island.dynamic.R
 import com.island.dynamic.core.logging.CrashLogger
+import com.island.dynamic.data.repository.IslandStateCoordinator
+import com.island.dynamic.domain.model.HubToolId
+import com.island.dynamic.domain.model.IslandPresentationMode
+import com.island.dynamic.domain.model.LiveActivityItem
+import com.island.dynamic.domain.model.SystemEventType
+import com.island.dynamic.tools.capture.ScreenCaptureService
 import com.island.dynamic.tools.downloader.VideoDownloadManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -98,6 +114,11 @@ data class RecognizedSongItem(
     }
 }
 
+enum class SongCaptureSource {
+    MIC_AND_SPEAKER,
+    PHONE_INTERNAL_AUDIO
+}
+
 enum class SongFinderPhase {
     IDLE,
     LISTENING,
@@ -110,9 +131,11 @@ enum class SongFinderPhase {
 
 data class SongFinderUiState(
     val phase: SongFinderPhase = SongFinderPhase.IDLE,
+    val captureSource: SongCaptureSource = SongCaptureSource.MIC_AND_SPEAKER,
+    val isUsingInternalAudio: Boolean = false,
     val micLevel: Float = 0f,
     val elapsedSec: Int = 0,
-    val maxSec: Int = 11,
+    val maxSec: Int = SongRecognizerManager.MAX_LISTEN_SECONDS,
     val heardVoicePreview: String = "",
     val statusText: String = "",
     val errorText: String? = null,
@@ -126,21 +149,24 @@ data class SongFinderUiState(
 )
 
 /**
- * Dual-engine ambient Song & Gojol Recognizer integrated directly with [OnlineMusicManager]
- * (1-tap online streaming playback) and [VideoDownloadManager] (1-tap MP3 / Video download):
+ * Dual-engine Song & Gojol Recognizer supporting BOTH same-phone playback (Facebook, TikTok,
+ * YouTube, Instagram, headphones) AND external nearby speakers, integrated directly with
+ * [OnlineMusicManager] (1-tap streaming) and [VideoDownloadManager] (1-tap MP3 / Video download):
  *
  * 1. **Acoustic Fingerprint Engine (Shazam Discovery v5):** Pure-Kotlin 16 kHz FFT landmark
- *    fingerprinter with DC-offset removal, adaptive gain normalization, music-preserving audio
- *    capture (`VOICE_RECOGNITION` with live silence fallback to `MIC`), and 4 progressive passes
- *    (`3.2s`, `5.8s`, `8.5s`, `11.0s`). Auto-stops the millisecond a track is identified!
+ *    fingerprinter with DC-offset removal, adaptive gain normalization, non-AEC speaker capture
+ *    (`CAMCORDER` → `UNPROCESSED` → `MIC`), native Android 10+ `AudioPlaybackCapture` for direct
+ *    internal phone audio (Facebook/TikTok/YouTube/headphones) with automatic speaker-mic fallback,
+ *    and a **30-second progressive sliding-window scan** (`2.8s` to `30s`) that **auto-stops the
+ *    instant a track is detected** (never waiting for 30s) and sends an **English notification**
+ *    only if unmatched after 30 seconds.
  * 2. **Bangla / English Voice & Gojol Lyrics Engine:** Uses Android's native `SpeechRecognizer`
- *    (`bn-BD`) to hear sung/recited lines from local Bangla Gojols not present in international
- *    fingerprint databases, auto-stops on phrase completion, and resolves playable + downloadable
- *    YouTube Music tracks immediately.
+ *    (`bn-BD`) to hear sung/recited lines from local Bangla Gojols not present in global catalogs.
  */
 @Singleton
 class SongRecognizerManager @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val coordinator: IslandStateCoordinator,
     private val onlineMusicManager: OnlineMusicManager,
     private val videoDownloadManager: VideoDownloadManager,
     private val crashLogger: CrashLogger,
@@ -165,8 +191,19 @@ class SongRecognizerManager @Inject constructor(
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun isInternalAudioSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
     fun isVoiceRecognitionAvailable(): Boolean =
         runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+
+    fun setCaptureSource(source: SongCaptureSource) {
+        val resolved = if (source == SongCaptureSource.PHONE_INTERNAL_AUDIO && !isInternalAudioSupported()) {
+            SongCaptureSource.MIC_AND_SPEAKER
+        } else {
+            source
+        }
+        _state.update { it.copy(captureSource = resolved) }
+    }
 
     fun toggleListening() {
         val phase = _state.value.phase
@@ -184,6 +221,8 @@ class SongRecognizerManager @Inject constructor(
         listenJob?.cancel()
         listenJob = null
         teardownSpeechRecognizer()
+        clearListeningLiveActivity()
+        stopAudioCaptureService()
         _state.update { st ->
             if (st.phase == SongFinderPhase.LISTENING ||
                 st.phase == SongFinderPhase.VOICE_LISTENING ||
@@ -191,6 +230,7 @@ class SongRecognizerManager @Inject constructor(
             ) {
                 st.copy(
                     phase = if (st.currentResult != null) SongFinderPhase.FOUND else SongFinderPhase.IDLE,
+                    isUsingInternalAudio = false,
                     micLevel = 0f,
                     elapsedSec = 0,
                     heardVoicePreview = "",
@@ -220,39 +260,137 @@ class SongRecognizerManager @Inject constructor(
         persistHistoryAsync()
     }
 
+    /**
+     * Starts Android 10+ direct internal phone audio capture (Facebook, TikTok, YouTube, Instagram,
+     * headphones, etc.) via [ScreenCaptureService] + `AudioPlaybackCaptureConfiguration`.
+     */
+    fun startInternalAudioCapture(resultCode: Int, data: Intent) {
+        if (!isInternalAudioSupported()) {
+            startListening()
+            return
+        }
+        if (!hasMicPermission()) {
+            _state.update {
+                it.copy(
+                    phase = SongFinderPhase.ERROR,
+                    errorText = "Microphone permission is required to capture phone audio."
+                )
+            }
+            return
+        }
+
+        if (onlineMusicManager.state.value.isPlaying) {
+            onlineMusicManager.togglePlayPause()
+        }
+        coordinator.setHubKeyboardRequested(false)
+        teardownSpeechRecognizer()
+        listenJob?.cancel()
+        listenJob = null
+
+        _state.update {
+            it.copy(
+                phase = SongFinderPhase.LISTENING,
+                captureSource = SongCaptureSource.PHONE_INTERNAL_AUDIO,
+                isUsingInternalAudio = true,
+                micLevel = 0f,
+                elapsedSec = 0,
+                maxSec = MAX_LISTEN_SECONDS,
+                heardVoicePreview = "",
+                statusText = "Listening to phone audio… auto-stops when detected",
+                errorText = null,
+                actionMessage = null
+            )
+        }
+        publishListeningLiveActivity(elapsedSec = 0, internalAudio = true)
+
+        val intent = Intent(context, ScreenCaptureService::class.java).apply {
+            action = ScreenCaptureService.ACTION_START_INTERNAL_AUDIO_LISTEN
+            putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
+            putExtra(ScreenCaptureService.EXTRA_DATA_INTENT, data)
+        }
+        runCatching {
+            ContextCompat.startForegroundService(context, intent)
+        }.onFailure { err ->
+            crashLogger.logError("SongFinder", "Failed to start internal audio service", err)
+            onInternalAudioProjectionFailed("Could not start internal audio capture. Switched to speaker mic.")
+        }
+    }
+
+    internal fun onInternalAudioProjectionReady(projection: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startListening()
+            return
+        }
+        startCaptureLoop(internalProjection = projection)
+    }
+
+    internal fun onInternalAudioProjectionFailed(reason: String) {
+        clearListeningLiveActivity()
+        stopAudioCaptureService()
+        _state.update {
+            it.copy(
+                phase = SongFinderPhase.ERROR,
+                isUsingInternalAudio = false,
+                micLevel = 0f,
+                elapsedSec = 0,
+                statusText = "",
+                errorText = reason
+            )
+        }
+    }
+
+    internal fun onInternalAudioProjectionStoppedExternally() {
+        if (_state.value.isUsingInternalAudio && _state.value.phase == SongFinderPhase.LISTENING) {
+            stopListening()
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startListening() {
         if (!hasMicPermission()) {
             _state.update {
                 it.copy(
                     phase = SongFinderPhase.ERROR,
-                    errorText = "Microphone permission is required to listen for nearby songs or gojols."
+                    errorText = "Microphone permission is required to listen for songs or gojols."
                 )
             }
             return
         }
 
-        // Pause our own music player if playing so the mic hears ambient audio cleanly
+        // Pause our own music player if playing so capture hears the target audio cleanly
         if (onlineMusicManager.state.value.isPlaying) {
             onlineMusicManager.togglePlayPause()
         }
-
+        coordinator.setHubKeyboardRequested(false)
         teardownSpeechRecognizer()
         listenJob?.cancel()
 
-        val maxSeconds = 11
+        // Start short-lived microphone FGS so Android 11–15 / MIUI / HyperOS never silences
+        // overlay microphone capture while Facebook / TikTok / YouTube is in the foreground!
+        startMicForegroundKeepAlive()
+
         _state.update {
             it.copy(
                 phase = SongFinderPhase.LISTENING,
+                captureSource = SongCaptureSource.MIC_AND_SPEAKER,
+                isUsingInternalAudio = false,
                 micLevel = 0f,
                 elapsedSec = 0,
-                maxSec = maxSeconds,
+                maxSec = MAX_LISTEN_SECONDS,
                 heardVoicePreview = "",
                 statusText = "Listening… auto-stops when detected",
                 errorText = null,
                 actionMessage = null
             )
         }
+        publishListeningLiveActivity(elapsedSec = 0, internalAudio = false)
+        startCaptureLoop(internalProjection = null)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startCaptureLoop(internalProjection: MediaProjection?) {
+        listenJob?.cancel()
+        val maxSeconds = MAX_LISTEN_SECONDS
 
         listenJob = scope.launch {
             val sampleRate = ShazamSignatureGenerator.SAMPLE_RATE_HZ
@@ -267,28 +405,47 @@ class SongRecognizerManager @Inject constructor(
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(4096)
 
-            val preferredSources = intArrayOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.DEFAULT
-            )
-            var sourceIdx = 0
-            var recorder = openAudioRecordSource(preferredSources[sourceIdx], sampleRate, minBufBytes * 2)
-            while ((recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) &&
-                sourceIdx + 1 < preferredSources.size
-            ) {
-                runCatching { recorder?.release() }
-                sourceIdx++
-                recorder = openAudioRecordSource(preferredSources[sourceIdx], sampleRate, minBufBytes * 2)
+            // Non-AEC priority order so same-phone speaker playback (Facebook, TikTok, YouTube)
+            // is NEVER cancelled by hardware acoustic echo cancellation!
+            val preferredMicSources = buildNonAecMicSources()
+            var micSourceIdx = -1
+            var usingInternalNow = false
+            var recorder: AudioRecord? = null
+
+            if (internalProjection != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val internalRec = openInternalPlaybackCapture(internalProjection, sampleRate, minBufBytes * 2)
+                if (internalRec != null && internalRec.state == AudioRecord.STATE_INITIALIZED) {
+                    recorder = internalRec
+                    usingInternalNow = true
+                } else {
+                    runCatching { internalRec?.release() }
+                }
+            }
+
+            if (recorder == null) {
+                while (micSourceIdx + 1 < preferredMicSources.size) {
+                    micSourceIdx++
+                    val cand = openAudioRecordSource(preferredMicSources[micSourceIdx], sampleRate, minBufBytes * 2)
+                    if (cand != null && cand.state == AudioRecord.STATE_INITIALIZED) {
+                        recorder = cand
+                        usingInternalNow = false
+                        break
+                    }
+                    runCatching { cand?.release() }
+                }
             }
 
             if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
                 runCatching { recorder?.release() }
+                clearListeningLiveActivity()
+                stopAudioCaptureService()
                 _state.update {
                     it.copy(
                         phase = SongFinderPhase.ERROR,
+                        isUsingInternalAudio = false,
                         micLevel = 0f,
-                        errorText = "Unable to open microphone. Check if another app is using it."
+                        elapsedSec = 0,
+                        errorText = "Unable to open audio capture. Check if another app is using the microphone."
                     )
                 }
                 return@launch
@@ -296,16 +453,14 @@ class SongRecognizerManager @Inject constructor(
 
             var matched: RecognizedSongItem? = null
             var lastNetworkError: String? = null
-            // Progressive checkpoints in samples: 3.2s, 5.8s, 8.5s, 10.8s
-            val passSampleCheckpoints = intArrayOf(
-                (sampleRate * 3.2f).toInt(),
-                (sampleRate * 5.8f).toInt(),
-                (sampleRate * 8.5f).toInt(),
-                (sampleRate * 10.8f).toInt()
-            )
+            val passSampleCheckpoints = IntArray(PASS_CHECKPOINT_SECONDS.size) { i ->
+                (sampleRate * PASS_CHECKPOINT_SECONDS[i]).toInt()
+            }
             var nextPassIdx = 0
             val deviceUuid = UUID.randomUUID().toString().uppercase(Locale.US)
-            var triedMicFallback = false
+            var samplesOnCurrentSource = 0
+            var peakOnCurrentSource = 0
+            var lastPublishedSec = -1
 
             try {
                 recorder.startRecording()
@@ -319,6 +474,7 @@ class SongRecognizerManager @Inject constructor(
                         val copyLen = minOf(read, maxSamples - totalSamples)
                         System.arraycopy(chunk, 0, recorded, totalSamples, copyLen)
                         totalSamples += copyLen
+                        samplesOnCurrentSource += copyLen
 
                         // Measure chunk peak & RMS for live sonar rings + silence guard
                         var sumSq = 0.0
@@ -331,40 +487,71 @@ class SongRecognizerManager @Inject constructor(
                             sumSq += v * v
                         }
                         if (chunkPeak > overallPeakAbs) overallPeakAbs = chunkPeak
+                        if (chunkPeak > peakOnCurrentSource) peakOnCurrentSource = chunkPeak
 
-                        // Live guard: if VOICE_RECOGNITION returns dead digital zeros after 0.6s on an OEM ROM,
-                        // seamlessly switch to MediaRecorder.AudioSource.MIC without restarting UX!
-                        if (!triedMicFallback &&
-                            sourceIdx == 0 &&
-                            totalSamples >= (sampleRate * 0.6f).toInt() &&
-                            overallPeakAbs < 8
+                        // Live hybrid guard:
+                        // 1. If Phone Internal Audio reads digital zeros after 1.8s (app opted out via
+                        //    allowAudioPlaybackCapture="false" or audio is playing from an external speaker),
+                        //    seamlessly switch to non-AEC speaker mic without interrupting the 30s scan!
+                        // 2. If a mic AudioSource yields digital zeros after 0.7s on an OEM ROM, hot-swap
+                        //    to the next source in our non-AEC fallback chain.
+                        val silenceWindowSamples = if (usingInternalNow) (sampleRate * 1.8f).toInt() else (sampleRate * 0.7f).toInt()
+                        if (samplesOnCurrentSource >= silenceWindowSamples &&
+                            peakOnCurrentSource < 16 &&
+                            micSourceIdx + 1 < preferredMicSources.size
                         ) {
-                            triedMicFallback = true
-                            val alt = openAudioRecordSource(MediaRecorder.AudioSource.MIC, sampleRate, minBufBytes * 2)
-                            if (alt != null && alt.state == AudioRecord.STATE_INITIALIZED) {
-                                runCatching { recorder?.stop() }
-                                runCatching { recorder?.release() }
-                                recorder = alt
-                                alt.startRecording()
-                                totalSamples = 0
-                                overallPeakAbs = 0
-                                continue
-                            } else {
-                                runCatching { alt?.release() }
+                            var swapped = false
+                            while (micSourceIdx + 1 < preferredMicSources.size) {
+                                micSourceIdx++
+                                val alt = openAudioRecordSource(preferredMicSources[micSourceIdx], sampleRate, minBufBytes * 2)
+                                if (alt != null && alt.state == AudioRecord.STATE_INITIALIZED) {
+                                    runCatching { recorder?.stop() }
+                                    runCatching { recorder?.release() }
+                                    recorder = alt
+                                    alt.startRecording()
+                                    val switchedFromInternal = usingInternalNow
+                                    usingInternalNow = false
+                                    samplesOnCurrentSource = 0
+                                    peakOnCurrentSource = 0
+                                    if (switchedFromInternal) {
+                                        // Reset silent prefix from opted-out app so fingerprint starts fresh
+                                        totalSamples = 0
+                                        nextPassIdx = 0
+                                        _state.update {
+                                            it.copy(
+                                                isUsingInternalAudio = false,
+                                                statusText = "Switched to speaker mic… auto-stops when found"
+                                            )
+                                        }
+                                    }
+                                    swapped = true
+                                    break
+                                } else {
+                                    runCatching { alt?.release() }
+                                }
                             }
+                            if (swapped) continue
                         }
 
                         val rms = sqrt(sumSq / copyLen.coerceAtLeast(1)).toFloat()
                         val normalizedLevel = (rms * 6.5f).coerceIn(0f, 1f)
                         val sec = (totalSamples / sampleRate).coerceAtMost(maxSeconds)
 
+                        if (sec != lastPublishedSec) {
+                            lastPublishedSec = sec
+                            publishListeningLiveActivity(elapsedSec = sec, internalAudio = usingInternalNow)
+                        }
+
                         _state.update {
                             it.copy(
+                                isUsingInternalAudio = usingInternalNow,
                                 micLevel = it.micLevel * 0.4f + normalizedLevel * 0.6f,
                                 elapsedSec = sec,
                                 statusText = when {
-                                    sec < 3 -> "Listening closely… auto-stops when found"
-                                    sec < 6 -> "Matching melody & beat…"
+                                    usingInternalNow && sec < 4 -> "Listening to phone audio… auto-stops when found"
+                                    usingInternalNow -> "Matching phone audio…"
+                                    sec < 4 -> "Listening closely… auto-stops when found"
+                                    sec < 12 -> "Matching melody & beat…"
                                     else -> "Deep-matching song & gojol…"
                                 }
                             )
@@ -386,18 +573,19 @@ class SongRecognizerManager @Inject constructor(
                             }
                         }
 
-                        // Launch progressive fingerprint match passes with FRESH tag UUID per request
+                        // Launch progressive sliding-window passes with FRESH tag UUID per request
                         if (nextPassIdx < passSampleCheckpoints.size &&
                             totalSamples >= passSampleCheckpoints[nextPassIdx] &&
                             inFlightCheck == null
                         ) {
                             val passIndex = nextPassIdx
                             nextPassIdx++
-                            // Passes 0, 1, 3 send cumulative audio from 0; Pass 2 skips first 2.5s to bypass intros
-                            val windowStart = if (passIndex == 2) (sampleRate * 2.5f).toInt() else 0
-                            val snapshot = recorded.copyOfRange(windowStart, totalSamples)
-                            inFlightCheck = async(Dispatchers.IO) {
-                                recognizeSnapshot(snapshot, deviceUuid, passIndex)
+                            val range = computePassWindowRange(passIndex, totalSamples, sampleRate)
+                            if (range.last > range.first) {
+                                val snapshot = recorded.copyOfRange(range.first, range.last + 1)
+                                inFlightCheck = async(Dispatchers.IO) {
+                                    recognizeSnapshot(snapshot, deviceUuid, passIndex)
+                                }
                             }
                         }
                     } else if (read < 0) {
@@ -405,7 +593,7 @@ class SongRecognizerManager @Inject constructor(
                     }
                 }
 
-                // Auto-stop microphone immediately as soon as matched or recording window completed!
+                // Auto-stop audio capture IMMEDIATELY as soon as matched or 30s window finishes!
                 runCatching { recorder?.stop() }
 
                 if (matched == null) {
@@ -422,11 +610,14 @@ class SongRecognizerManager @Inject constructor(
                         if (res.isSuccess) matched = res.getOrNull()
                         else lastNetworkError = res.exceptionOrNull()?.message
                     }
-                    if (matched == null && totalSamples >= sampleRate * 3 && overallPeakAbs >= 45) {
-                        val snapshot = recorded.copyOfRange(0, totalSamples)
-                        val finalRes = recognizeSnapshot(snapshot, deviceUuid, 99)
-                        if (finalRes.isSuccess) matched = finalRes.getOrNull()
-                        else lastNetworkError = finalRes.exceptionOrNull()?.message
+                    if (matched == null && totalSamples >= sampleRate * 3 && overallPeakAbs >= 40) {
+                        val finalRange = computePassWindowRange(99, totalSamples, sampleRate)
+                        if (finalRange.last > finalRange.first) {
+                            val snapshot = recorded.copyOfRange(finalRange.first, finalRange.last + 1)
+                            val finalRes = recognizeSnapshot(snapshot, deviceUuid, 99)
+                            if (finalRes.isSuccess) matched = finalRes.getOrNull()
+                            else lastNetworkError = finalRes.exceptionOrNull()?.message
+                        }
                     }
                 }
             } catch (ce: CancellationException) {
@@ -437,6 +628,8 @@ class SongRecognizerManager @Inject constructor(
             } finally {
                 runCatching { recorder?.stop() }
                 runCatching { recorder?.release() }
+                clearListeningLiveActivity()
+                stopAudioCaptureService()
             }
 
             if (!isActive) return@launch
@@ -447,6 +640,7 @@ class SongRecognizerManager @Inject constructor(
                 _state.update {
                     it.copy(
                         phase = SongFinderPhase.FOUND,
+                        isUsingInternalAudio = false,
                         micLevel = 0f,
                         elapsedSec = 0,
                         statusText = "Match found!",
@@ -456,22 +650,62 @@ class SongRecognizerManager @Inject constructor(
                         errorText = null
                     )
                 }
+                // If user minimized back to Facebook / TikTok while listening, pop open the result
+                // automatically AND send a clean English notification!
+                val hubState = coordinator.uiState.value
+                val viewingSongFinder = hubState.presentationMode == IslandPresentationMode.EXPANDED_HUB &&
+                    hubState.activeHubTool == HubToolId.SONG_FINDER
+                if (!viewingSongFinder) {
+                    mainScope.launch {
+                        coordinator.openHub(HubToolId.SONG_FINDER)
+                    }
+                    postSongFinderNotification(
+                        title = "Song Detected",
+                        message = listOf(baseHit.title, baseHit.artist)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" — ")
+                            .ifBlank { "Tap to play or download" }
+                    )
+                }
                 resolvePlayableYouTubeMatches(baseHit)
             } else {
-                val silenceDetected = overallPeakAbs < 45
+                val silenceDetected = overallPeakAbs < 40
+                val notifTitle = when {
+                    silenceDetected -> "No Audio Detected"
+                    lastNetworkError != null -> "Recognition Failed"
+                    else -> "Song Not Detected"
+                }
                 val errMsg = when {
-                    silenceDetected -> "No sound detected by the microphone. Hold your phone closer to the speaker and try again."
-                    lastNetworkError != null -> lastNetworkError
-                    else -> "No exact acoustic fingerprint match found. For local Bangla Gojols or live vocals, tap \"Bangla Gojol Voice Match\" below!"
+                    silenceDetected ->
+                        "No audio was detected within 30 seconds. Increase speaker volume or switch to Phone Audio mode for Facebook/TikTok."
+                    lastNetworkError != null ->
+                        "Song recognition failed due to a network error ($lastNetworkError). Check your internet connection and try again."
+                    else ->
+                        "Could not detect the playing song or gojol within 30 seconds. Try Phone Audio mode or tap Bangla Gojol Voice Match below."
                 }
                 _state.update {
                     it.copy(
                         phase = if (lastNetworkError != null || silenceDetected) SongFinderPhase.ERROR else SongFinderPhase.NOT_FOUND,
+                        isUsingInternalAudio = false,
                         micLevel = 0f,
                         elapsedSec = 0,
                         statusText = "",
                         errorText = errMsg
                     )
+                }
+                postSongFinderNotification(
+                    title = notifTitle,
+                    message = errMsg
+                )
+                if (coordinator.uiState.value.presentationMode != IslandPresentationMode.EXPANDED_HUB) {
+                    mainScope.launch {
+                        coordinator.postTransientSystemEvent(
+                            type = SystemEventType.ALARM,
+                            title = notifTitle,
+                            subtitle = "Could not detect within 30s",
+                            durationMs = 4500L
+                        )
+                    }
                 }
             }
         }
@@ -892,6 +1126,136 @@ class SongRecognizerManager @Inject constructor(
         parseShazamDiscoveryResponse(responseText)
     }
 
+    private fun buildNonAecMicSources(): IntArray =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            intArrayOf(
+                MediaRecorder.AudioSource.CAMCORDER,
+                MediaRecorder.AudioSource.UNPROCESSED,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
+            )
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.CAMCORDER,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
+            )
+        }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    @SuppressLint("MissingPermission")
+    private fun openInternalPlaybackCapture(
+        projection: MediaProjection,
+        sampleRate: Int,
+        bufferBytes: Int
+    ): AudioRecord? {
+        return runCatching {
+            val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+            AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setAudioPlaybackCaptureConfig(captureConfig)
+                .build()
+        }.onFailure { err ->
+            crashLogger.logError("SongFinder", "AudioPlaybackCapture init failed", err)
+        }.getOrNull()
+    }
+
+    private fun startMicForegroundKeepAlive() {
+        runCatching {
+            val intent = Intent(context, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_START_MIC_LISTEN
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    private fun stopAudioCaptureService() {
+        runCatching {
+            val intent = Intent(context, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_STOP_SONG_LISTEN
+            }
+            context.startService(intent)
+        }
+    }
+
+    private fun publishListeningLiveActivity(elapsedSec: Int, internalAudio: Boolean) {
+        mainScope.launch {
+            coordinator.upsertLiveActivity(
+                LiveActivityItem.ExternalLiveActivity(
+                    id = "song_finder_active",
+                    sourcePackage = context.packageName,
+                    title = if (internalAudio) "Listening (Phone Audio)" else "Listening for Song…",
+                    subtitle = "Auto-stops when detected",
+                    badgeText = "${elapsedSec}s",
+                    accentColorArgb = 0xFFF59E0B
+                )
+            )
+        }
+    }
+
+    private fun clearListeningLiveActivity() {
+        mainScope.launch {
+            coordinator.removeLiveActivity("song_finder_active")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postSongFinderNotification(title: String, message: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                nm.getNotificationChannel(NOTIF_CHANNEL_ID) == null
+            ) {
+                val channel = NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "Song & Gojol Finder Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts when a song or gojol is detected or times out after 30 seconds"
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("open_hub_tool", HubToolId.SONG_FINDER.name)
+            }
+            val pi = PendingIntent.getActivity(
+                context,
+                NOTIF_ID,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_island_notification)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(NOTIF_ID, notif)
+        }.onFailure { err ->
+            crashLogger.logInfo("SongFinder", "Notification skipped: ${err.message}")
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun openAudioRecordSource(source: Int, sampleRate: Int, bufferBytes: Int): AudioRecord? {
         return runCatching {
@@ -956,6 +1320,41 @@ class SongRecognizerManager @Inject constructor(
     }
 
     companion object {
+        const val MAX_LISTEN_SECONDS = 30
+        private const val NOTIF_CHANNEL_ID = "song_finder_alerts"
+        private const val NOTIF_ID = 2145
+
+        val PASS_CHECKPOINT_SECONDS: FloatArray = floatArrayOf(
+            2.8f, 5.2f, 8.2f, 11.5f, 15.2f, 19.2f, 23.5f, 27.8f
+        )
+
+        /**
+         * Computes the optimal `startSample until totalSamples` slice for each progressive recognition
+         * pass across the 30-second window. Keeps each Shazam signature inside Shazam's sweet spot
+         * (2.8–11.5s) so fast songs match in ~3s while tracks starting later in a Facebook/TikTok
+         * reel still match cleanly on sliding windows.
+         */
+        fun computePassWindowRange(
+            passIndex: Int,
+            totalSamples: Int,
+            sampleRate: Int = ShazamSignatureGenerator.SAMPLE_RATE_HZ
+        ): IntRange {
+            val safeTotal = totalSamples.coerceAtLeast(0)
+            if (safeTotal == 0) return IntRange.EMPTY
+            val start = when (passIndex) {
+                0 -> 0
+                1 -> 0
+                2 -> (sampleRate * 2.2f).toInt()
+                3 -> 0
+                4 -> (safeTotal - sampleRate * 8).coerceAtLeast(0)
+                5 -> (safeTotal - (sampleRate * 8.5f).toInt()).coerceAtLeast(0)
+                6 -> (safeTotal - sampleRate * 9).coerceAtLeast(0)
+                7 -> (safeTotal - (sampleRate * 9.5f).toInt()).coerceAtLeast(0)
+                else -> (safeTotal - sampleRate * 10).coerceAtLeast(0)
+            }.coerceIn(0, safeTotal - 1)
+            return start until safeTotal
+        }
+
         /**
          * Parses a Shazam Discovery v5 JSON response into a [RecognizedSongItem], or `null` when
          * no match was returned.

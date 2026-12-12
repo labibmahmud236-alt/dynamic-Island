@@ -77,6 +77,7 @@ class MediaSessionMonitor @Inject constructor(
         override fun onSessionDestroyed() {
             detachController()
             coordinator.removeLiveActivity("media_active")
+            coordinator.markNowPlayingPausedIfActive()
         }
     }
 
@@ -138,6 +139,7 @@ class MediaSessionMonitor @Inject constructor(
             detachController()
             if (!onlineMusicManager.isSessionActive()) {
                 coordinator.removeLiveActivity("media_active")
+                coordinator.markNowPlayingPausedIfActive()
             }
             return
         }
@@ -171,43 +173,79 @@ class MediaSessionMonitor @Inject constructor(
 
         val state = playback?.state ?: PlaybackState.STATE_NONE
         val isPlaying = state == PlaybackState.STATE_PLAYING
-        val isActivelyPlaying = isPlaying || state == PlaybackState.STATE_BUFFERING
+        val isTransitioning = state == PlaybackState.STATE_BUFFERING ||
+            state == PlaybackState.STATE_CONNECTING ||
+            state == PlaybackState.STATE_SKIPPING_TO_NEXT ||
+            state == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
+        val isActivelyPlaying = isPlaying || isTransitioning
         val inExpandedPlayer = coordinator.uiState.value.presentationMode == IslandPresentationMode.EXPANDED_ACTIVITY
-
-        // Never leave a stopped/paused music icon stuck on the collapsed Dynamic Island pill.
-        // Only show active playback on the pill; allow paused state temporarily while user is
-        // actively interacting inside the expanded media card, then clear on stop or collapse.
         val isHardStopped = state == PlaybackState.STATE_NONE ||
             state == PlaybackState.STATE_STOPPED ||
             state == PlaybackState.STATE_ERROR
-        if (isHardStopped || (!isActivelyPlaying && !inExpandedPlayer)) {
-            coordinator.removeLiveActivity("media_active")
-            return
-        }
 
-        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val pkg = controller.packageName
+        val existingSticky = coordinator.uiState.value.nowPlayingMedia
+        val rawTitle = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        val title = rawTitle?.takeIf { it.isNotBlank() }
+            ?: existingSticky?.takeIf { it.packageName == pkg }?.title
             ?: "Unknown Track"
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: existingSticky?.takeIf { it.packageName == pkg }?.artist
             ?: ""
-        val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
+        val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
+            .takeIf { it > 0L }
+            ?: existingSticky?.takeIf { it.packageName == pkg }?.durationMs
+            ?: 0L
         val position = (playback?.position ?: 0L).coerceAtLeast(0L)
 
-        val pkg = controller.packageName
         val appName = runCatching {
             val ai = context.packageManager.getApplicationInfo(pkg, 0)
             context.packageManager.getApplicationLabel(ai).toString()
         }.getOrDefault(pkg)
 
-        val artBitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-
         val outputDevice = resolveOutputDeviceName()
         val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
         val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
+
+        // Never leave a stopped/paused music icon stuck on the collapsed Dynamic Island pill.
+        // However, ALWAYS retain the track snapshot inside the Now Playing tool tab so pressing
+        // Pause/Stop or Next never makes the card vanish until the user taps the corner `×` button!
+        if (isHardStopped || (!isActivelyPlaying && !inExpandedPlayer)) {
+            coordinator.removeLiveActivity("media_active")
+            val hasTrackInfo = !rawTitle.isNullOrBlank() || existingSticky?.packageName == pkg
+            if (hasTrackInfo) {
+                val isOwnMusic = pkg == context.packageName && onlineMusicManager.isSessionActive()
+                val ownState = if (isOwnMusic) onlineMusicManager.state.value else null
+                coordinator.updateNowPlayingSnapshot(
+                    LiveActivityItem.MediaActivity(
+                        packageName = pkg,
+                        appName = if (isOwnMusic) "Island Music" else appName,
+                        title = title,
+                        artist = artist,
+                        albumArtBytes = cachedArtBytes ?: existingSticky?.takeIf { it.packageName == pkg }?.albumArtBytes,
+                        isPlaying = false,
+                        positionMs = position,
+                        durationMs = duration.coerceAtLeast(1L),
+                        accentColorArgb = cachedAccentArgb,
+                        shuffleEnabled = ownState?.shuffleEnabled ?: existingSticky?.shuffleEnabled ?: false,
+                        repeatMode = ownState?.repeatMode?.ordinal ?: existingSticky?.repeatMode ?: 0,
+                        outputDeviceName = outputDevice,
+                        volumeLevel = curVol,
+                        maxVolume = maxVol
+                    )
+                )
+            } else {
+                coordinator.markNowPlayingPausedIfActive()
+            }
+            return
+        }
+
+        val artBitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
         val artKey = (title.hashCode() * 31) + (artBitmap?.width ?: 0) + (artBitmap?.height ?: 0)
         if (artBitmap != null && artKey != cachedArtHash) {

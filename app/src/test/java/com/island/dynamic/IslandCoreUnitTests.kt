@@ -1146,4 +1146,93 @@ class IslandCoreUnitTests {
         assertTrue(silencePeak < 10)
         assertTrue(normSilence.maxOf { kotlin.math.abs(it.toInt()) } < 10)
     }
+
+    @Test
+    fun `song recognizer 30s progressive passes keep optimal sliding windows for early and mid-video matches`() {
+        val sr = ShazamSignatureGenerator.SAMPLE_RATE_HZ
+        assertEquals(30, SongRecognizerManager.MAX_LISTEN_SECONDS)
+        assertTrue("Expected at least 6 progressive passes across 30s", SongRecognizerManager.PASS_CHECKPOINT_SECONDS.size >= 6)
+        assertTrue("First pass should trigger quickly (<= 3s)", SongRecognizerManager.PASS_CHECKPOINT_SECONDS.first() <= 3.0f)
+        assertTrue("Last checkpoint must be inside 30s window", SongRecognizerManager.PASS_CHECKPOINT_SECONDS.last() < 30.0f)
+
+        // Pass 0 at 2.8s covers 0..2.8s for instant early detection
+        val p0 = SongRecognizerManager.computePassWindowRange(0, (sr * 2.8f).toInt(), sr)
+        assertEquals(0, p0.first)
+        assertEquals((sr * 2.8f).toInt() - 1, p0.last)
+
+        // Pass 2 at 8.2s skips intro (starts at 2.2s -> 6.0s window)
+        val p2 = SongRecognizerManager.computePassWindowRange(2, (sr * 8.2f).toInt(), sr)
+        assertEquals((sr * 2.2f).toInt(), p2.first)
+        assertTrue("Pass 2 window should be ~6s", (p2.last - p2.first + 1) in (sr * 5)..(sr * 7))
+
+        // Mid-reel sliding pass 5 at 19.2s stays within Shazam's 8..10s sweet spot (catches songs starting mid-TikTok/FB reel!)
+        val p5 = SongRecognizerManager.computePassWindowRange(5, (sr * 19.2f).toInt(), sr)
+        assertTrue("Pass 5 must slide forward past 10s", p5.first >= sr * 10)
+        assertTrue("Pass 5 duration should stay <= 10s", (p5.last - p5.first + 1) <= sr * 10)
+
+        // Final 30s pass slices latest 10s cleanly
+        val pFinal = SongRecognizerManager.computePassWindowRange(99, sr * 30, sr)
+        assertEquals(sr * 20, pFinal.first)
+        assertEquals(sr * 30 - 1, pFinal.last)
+    }
+
+    @Test
+    fun `now playing sticky retention keeps paused track visible until dismissed via X and resumes cleanly`() {
+        val playing = LiveActivityItem.MediaActivity(
+            packageName = "com.island.dynamic",
+            appName = "Island Music",
+            title = "Hasbi Rabbi Jallallah",
+            artist = "Kalarab",
+            isPlaying = true,
+            positionMs = 12_000L,
+            durationMs = 180_000L
+        )
+        val paused = playing.copy(isPlaying = false)
+        val nextTrack = playing.copy(title = "Tala Al Badru Alayna", isPlaying = false, positionMs = 0L)
+
+        // 1. Playing track sets Now Playing and clears any dismissal
+        val (s1, d1) = com.island.dynamic.data.repository.IslandStateCoordinator.resolveNowPlayingUpdate(
+            current = null,
+            incoming = playing,
+            dismissedSignature = "old|sig"
+        )
+        assertEquals(playing, s1)
+        assertNull(d1)
+
+        // 2. Pausing / stopping keeps the track visible in Now Playing (never vanishes!)
+        val (s2, d2) = com.island.dynamic.data.repository.IslandStateCoordinator.resolveNowPlayingUpdate(
+            current = s1,
+            incoming = paused,
+            dismissedSignature = d1
+        )
+        assertEquals(paused, s2)
+        assertNull(d2)
+
+        // 3. Pressing Next (briefly isPlaying=false while buffering) transitions cleanly without vanishing!
+        val (sNext, _) = com.island.dynamic.data.repository.IslandStateCoordinator.resolveNowPlayingUpdate(
+            current = s2,
+            incoming = nextTrack,
+            dismissedSignature = d2
+        )
+        assertEquals("Tala Al Badru Alayna", sNext?.title)
+
+        // 4. After user taps corner X (dismissedSignature recorded), repeated paused callbacks do NOT resurrect it
+        val dismissedSig = com.island.dynamic.data.repository.IslandStateCoordinator.mediaSignature(paused)
+        val (sAfterX, dAfterX) = com.island.dynamic.data.repository.IslandStateCoordinator.resolveNowPlayingUpdate(
+            current = null,
+            incoming = paused,
+            dismissedSignature = dismissedSig
+        )
+        assertNull(sAfterX)
+        assertEquals(dismissedSig, dAfterX)
+
+        // 5. Playing the same track again clears the dismissal and brings it back immediately
+        val (sResumed, dResumed) = com.island.dynamic.data.repository.IslandStateCoordinator.resolveNowPlayingUpdate(
+            current = null,
+            incoming = playing,
+            dismissedSignature = dismissedSig
+        )
+        assertEquals(playing, sResumed)
+        assertNull(dResumed)
+    }
 }

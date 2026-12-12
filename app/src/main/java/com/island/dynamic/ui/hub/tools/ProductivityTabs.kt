@@ -371,8 +371,11 @@ fun NowPlayingToolTab(
     onOpenSettings: () -> Unit,
     onCollapse: () -> Unit
 ) {
+    val context = LocalContext.current
     val palette = LocalCrestPalette.current
+    // Stay visible on Pause / Stop / Next via sticky `nowPlayingMedia` until the user taps the corner `×`!
     val media = uiState.allActivities.filterIsInstance<LiveActivityItem.MediaActivity>().firstOrNull()
+        ?: uiState.nowPlayingMedia
     var seekPos by remember(media?.positionMs, media?.title) {
         mutableFloatStateOf((media?.positionMs ?: 0L).toFloat())
     }
@@ -390,7 +393,11 @@ fun NowPlayingToolTab(
     ) {
         CrestActionHeader(
             title = "Now Playing",
-            subtitle = media?.outputDeviceName ?: "No active player",
+            subtitle = when {
+                media == null -> "No active player"
+                media.isPlaying -> media.outputDeviceName
+                else -> "Paused • ${media.outputDeviceName}"
+            },
             isPinned = isPinned,
             onTogglePin = onTogglePin,
             onOpenSettings = onOpenSettings,
@@ -408,7 +415,11 @@ fun NowPlayingToolTab(
             }
         } else {
             CrestCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(56.dp)
@@ -424,8 +435,48 @@ fun NowPlayingToolTab(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(media.title, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(media.artist.ifBlank { media.appName }, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1)
-                        Text(media.appName, color = palette.textMuted, fontSize = 10.sp)
+                        Text(media.artist.ifBlank { media.appName }, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(media.appName, color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!media.isPlaying) {
+                                Text(
+                                    text = "Paused",
+                                    color = palette.accentAmber,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(palette.accentAmber.copy(alpha = 0.14f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                    // Corner `×` dismiss button — keeps paused/stopped tracks right here until user taps `×`!
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (!media.isPlaying) palette.cardElevated else palette.cardElevated.copy(alpha = 0.6f)
+                            )
+                            .clickable {
+                                if (media.packageName == context.packageName) {
+                                    com.island.dynamic.tools.music.getOnlineMusicManager(context).stopAndDismiss()
+                                }
+                                hub.coordinator.dismissNowPlayingMedia()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss Now Playing",
+                            tint = if (!media.isPlaying) palette.textPrimary else palette.textMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
                 val dur = media.durationMs.coerceAtLeast(1000L).toFloat()

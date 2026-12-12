@@ -228,12 +228,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- Foreground service for Capture (MediaProjection screenshot & screen recording) -->
+        <!-- Foreground service for Capture (MediaProjection screenshot/screen recording & Song Finder audio capture) -->
         <service
             android:name=".tools.capture.ScreenCaptureService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="mediaProjection|microphone" />
 
         <!-- WorkManager foreground service metadata for long file conversions -->
         <service
