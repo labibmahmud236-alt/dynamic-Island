@@ -1384,4 +1384,49 @@ class IslandCoreUnitTests {
         assertFalse(decodedLegacy.isVideoAudioOnly)
         assertEquals("", decodedLegacy.localUri)
     }
+
+    @Test
+    fun `overlay stays hidden until accessibility service is active so island never drops below camera cutout`() {
+        val a11yType = android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        val appOverlayType = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
+        // Must NEVER attach fallback TYPE_APPLICATION_OVERLAY (prevents below-camera drop after install/update)
+        assertFalse(
+            com.island.dynamic.overlay.shouldAttachOverlayWindow(
+                serviceEnabled = true,
+                windowType = appOverlayType,
+                accessibilityActive = false
+            )
+        )
+        assertFalse(
+            com.island.dynamic.overlay.shouldAttachOverlayWindow(
+                serviceEnabled = true,
+                windowType = appOverlayType,
+                accessibilityActive = true
+            )
+        )
+        // Must stay hidden while AccessibilityService is paused/inactive or service toggle is OFF
+        assertFalse(
+            com.island.dynamic.overlay.shouldAttachOverlayWindow(
+                serviceEnabled = true,
+                windowType = a11yType,
+                accessibilityActive = false
+            )
+        )
+        assertFalse(
+            com.island.dynamic.overlay.shouldAttachOverlayWindow(
+                serviceEnabled = false,
+                windowType = a11yType,
+                accessibilityActive = true
+            )
+        )
+        // Mounts directly at camera cutout as soon as AccessibilityService connects and service is ON
+        assertTrue(
+            com.island.dynamic.overlay.shouldAttachOverlayWindow(
+                serviceEnabled = true,
+                windowType = a11yType,
+                accessibilityActive = true
+            )
+        )
+    }
 }

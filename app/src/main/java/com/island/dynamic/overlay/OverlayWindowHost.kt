@@ -142,19 +142,22 @@ class OverlayWindowHost @Inject constructor(
             return
         }
 
-        // Accessibility overlay always takes precedence over fallback application overlay
+        val a11yLive = IslandAccessibilityService.activeInstance != null
+        val serviceEnabled = coordinator.uiState.value.settings.serviceEnabled
+        if (!shouldAttachOverlayWindow(serviceEnabled, windowType, a11yLive)) {
+            if (isAttached() && currentWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+                detachInternal()
+            }
+            return
+        }
+
+        // Accessibility overlay always takes precedence over any other window type
         // (only while the Accessibility overlay view is genuinely attached and healthy!)
         if (currentWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY &&
             windowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY &&
             existingHealthy &&
-            IslandAccessibilityService.activeInstance != null
+            a11yLive
         ) {
-            return
-        }
-
-        val isAppOverlay = windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY ||
-            windowType == @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-        if (isAppOverlay && !Settings.canDrawOverlays(hostContext)) {
             return
         }
 
@@ -201,6 +204,14 @@ class OverlayWindowHost @Inject constructor(
         detachInternal()
     }
 
+    fun detachIfNotAccessibility() {
+        if (IslandAccessibilityService.activeInstance == null ||
+            currentWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        ) {
+            detachInternal()
+        }
+    }
+
     fun refreshCutout() {
         coordinator.updateCutoutGeometry(cutoutDetector.detectCurrentGeometry())
     }
@@ -209,12 +220,16 @@ class OverlayWindowHost @Inject constructor(
         islandRootContainer?.isAttachedToWindow == true && islandRootContainer?.windowToken != null
 
     /**
-     * Self-healing watchdog: upgrades to TYPE_ACCESSIBILITY_OVERLAY whenever AccessibilityService
-     * is live (ensuring reliable top camera-cutout touch delivery on Xiaomi/HyperOS/Android 12+),
-     * and recovers automatically if SystemUI ever detached the overlay view.
+     * Self-healing watchdog: mounts or recovers `TYPE_ACCESSIBILITY_OVERLAY` whenever
+     * AccessibilityService is live (guaranteeing exact camera-cutout alignment above the status bar).
+     * When Accessibility is off or paused (e.g., after an APK update on MIUI/HyperOS), the floating
+     * island stays cleanly hidden instead of dropping below the camera cutout.
      */
     fun ensureHealthy(fallbackContext: Context? = null) {
-        if (!coordinator.uiState.value.settings.serviceEnabled) return
+        if (!coordinator.uiState.value.settings.serviceEnabled) {
+            if (isAttached()) detachInternal()
+            return
+        }
         val a11y = IslandAccessibilityService.activeInstance
         if (a11y != null) {
             if (currentWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY || !isAttached()) {
@@ -226,17 +241,9 @@ class OverlayWindowHost @Inject constructor(
             }
             return
         }
-        if (!isAttached()) {
-            val ctx = fallbackContext ?: hostContextRef ?: appContext
-            if (Settings.canDrawOverlays(ctx)) {
-                val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
-                }
-                attach(hostContext = ctx, windowType = type, owner = ownerToken ?: ctx)
-            }
+        // Accessibility is off/paused: keep overlay hidden so it never drops below the camera cutout.
+        if (isAttached() || currentWindowType != -1) {
+            detachInternal()
         }
     }
 
@@ -1000,3 +1007,18 @@ internal fun computeOverlayTopY(
     }
     return baseTopY
 }
+
+/**
+ * Policy gate determining whether the floating Dynamic Island overlay should mount.
+ *
+ * The floating pill only mounts on `TYPE_ACCESSIBILITY_OVERLAY` when AccessibilityService is live,
+ * so it NEVER drops below the camera cutout on fresh installs or after an APK update pauses
+ * Accessibility on Android/MIUI/HyperOS.
+ */
+internal fun shouldAttachOverlayWindow(
+    serviceEnabled: Boolean,
+    windowType: Int,
+    accessibilityActive: Boolean
+): Boolean = serviceEnabled &&
+    accessibilityActive &&
+    windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY

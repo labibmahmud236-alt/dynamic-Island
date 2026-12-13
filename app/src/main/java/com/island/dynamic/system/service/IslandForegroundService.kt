@@ -12,7 +12,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
-import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
@@ -66,42 +65,21 @@ class IslandForegroundService : LifecycleService() {
             }
         }
 
-        // Watch accessibility status: if AccessibilityService stops, attach fallback overlay window
+        // Keep the floating Dynamic Island cleanly hidden whenever Accessibility is off or paused
+        // (e.g., after an APK update on MIUI/HyperOS) so it never drops below the camera cutout.
+        // As soon as Accessibility connects, IslandAccessibilityService mounts TYPE_ACCESSIBILITY_OVERLAY
+        // directly at the exact camera cutout position.
         serviceScope.launch {
             coordinator.uiState
-                .map { Triple(it.settings.serviceEnabled, it.isAccessibilityActive, it.settings.showOnLockScreen) }
+                .map { Pair(it.settings.serviceEnabled, it.isAccessibilityActive) }
                 .distinctUntilChanged()
-                .collectLatest { (enabled, a11yActive, _) ->
-                    if (!enabled) {
-                        overlayWindowHost.detachIfOwner(this@IslandForegroundService)
-                        return@collectLatest
-                    }
-                    if (!a11yActive && Settings.canDrawOverlays(this@IslandForegroundService)) {
-                        attachFallbackOverlayIfNeeded()
+                .collectLatest { (enabled, a11yActive) ->
+                    if (!enabled || !a11yActive) {
+                        overlayWindowHost.detachIfNotAccessibility()
                     }
                 }
         }
         crashLogger.logInfo("FgsService", "Foreground service created")
-    }
-
-    private fun attachFallbackOverlayIfNeeded() {
-        if (!coordinator.uiState.value.settings.serviceEnabled ||
-            coordinator.uiState.value.isAccessibilityActive ||
-            !Settings.canDrawOverlays(this)
-        ) {
-            return
-        }
-        @Suppress("DEPRECATION")
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-        overlayWindowHost.attach(
-            hostContext = this,
-            windowType = type,
-            owner = this
-        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

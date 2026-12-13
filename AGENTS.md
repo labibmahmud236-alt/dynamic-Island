@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.18` (`versionCode = 19`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.19` (`versionCode = 20`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (43/43 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (44/44 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 36 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 37 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -115,7 +115,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (36 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
+- `IslandCoreUnitTests.kt` (37 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---
@@ -124,10 +124,9 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 
 Read every rule below before editing related code:
 
-1. **Above-Status-Bar Overlay Z-Order (`OverlayWindowHost.kt`):**
-   - `TYPE_ACCESSIBILITY_OVERLAY` (Layer 31) ALWAYS takes precedence over `TYPE_APPLICATION_OVERLAY` (Layer 12) when `IslandAccessibilityService.activeInstance != null`.
+1. **Above-Status-Bar Overlay Z-Order & Cutout-Only Visibility (`OverlayWindowHost.kt`, `IslandForegroundService.kt`):**
+   - The floating Dynamic Island overlay ONLY mounts via `TYPE_ACCESSIBILITY_OVERLAY` (Layer 31) when `IslandAccessibilityService.activeInstance != null` (`shouldAttachOverlayWindow()`). When Accessibility is off or paused (e.g., on fresh install or after an APK update on MIUI/HyperOS), the floating pill stays cleanly hidden instead of mounting a misaligned `TYPE_APPLICATION_OVERLAY` below the camera cutout, and immediately appears at the exact camera cutout as soon as Accessibility connects.
    - Keep `params.fitInsetsTypes = 0`, `params.isFitInsetsIgnoringVisibility = true`, and `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` on API 30+ so Android 11–15 / MIUI / HyperOS never clip or push the island under the status bar.
-   - Keep `computeOverlayTopY()` shifting TOP-edge fallback (`TYPE_APPLICATION_OVERLAY`) windows below `statusBarHeightPx + 3dp` so taps are NEVER swallowed by SystemUI when Accessibility is off/paused.
    - Never mount `statusBarView` when `settings.statusBarEnabled == false`, and always restack `islandRootContainer` strictly above `statusBarView` when Custom Status Bar is enabled.
 2. **Direct Native Collapsed Touch Handling (`IslandHostRootContainer` in `OverlayWindowHost.kt`):**
    - Collapsed (`IDLE` / `COMPACT_ACTIVITY`) taps, double-taps, long-presses, and swipes are handled directly in `FrameLayout.dispatchTouchEvent(MotionEvent)` — **do NOT revert this to Compose `pointerInput`** (Compose pointer scopes cancel/freeze near camera cutouts on MIUI/HyperOS).

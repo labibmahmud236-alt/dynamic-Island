@@ -191,8 +191,8 @@ fun DashboardScreen(
                         )
                         val hostLabel = when {
                             uiState.isAboveStatusBarOverlay -> stringResource(R.string.host_mode_above_bar)
-                            uiState.isOverlayServiceRunning -> stringResource(R.string.host_mode_below_bar)
-                            else -> "Overlay idle — grant permissions in Setup"
+                            uiState.settings.serviceEnabled -> stringResource(R.string.host_mode_below_bar)
+                            else -> stringResource(R.string.service_status_stopped)
                         }
                         Text(
                             text = hostLabel,

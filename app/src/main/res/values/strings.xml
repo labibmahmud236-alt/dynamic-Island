@@ -160,11 +160,11 @@
     <string name="nav_hub">Hub</string>
     <string name="nav_settings">Settings</string>
     <string name="host_mode_above_bar">Mode: Above Status Bar (Accessibility Overlay Active)</string>
-    <string name="host_mode_below_bar">Mode: Standard Overlay (Positioned Below Status Bar — Enable Accessibility for Camera Cutout)</string>
-    <string name="a11y_banner_title">Float Dynamic Island Above Status Bar</string>
-    <string name="a11y_banner_desc">Android places standard overlays underneath the Status Bar (Wi-Fi/Battery/Clock). Right now the island is shifted below the Status Bar so your taps work — turn ON Accessibility Service to float it directly over the camera cutout ABOVE the Status Bar.</string>
-    <string name="a11y_banner_paused_title">Accessibility Paused by System / Update</string>
-    <string name="a11y_banner_paused_desc">Android/MIUI paused Dynamic Island Accessibility Service after an update. Open Accessibility Settings and toggle Dynamic Island OFF then ON once so it floats ABOVE the Status Bar again.</string>
+    <string name="host_mode_below_bar">Island temporarily hidden — enable Accessibility Service to show on camera cutout</string>
+    <string name="a11y_banner_title">Enable Accessibility to Show Dynamic Island</string>
+    <string name="a11y_banner_desc">Dynamic Island stays cleanly hidden until Accessibility Service is ON so it never appears misaligned below your camera cutout. Turn ON Accessibility Service to display it directly over your front camera.</string>
+    <string name="a11y_banner_paused_title">Accessibility Paused After Update — Island Hidden</string>
+    <string name="a11y_banner_paused_desc">Android/MIUI paused Dynamic Island Accessibility Service after updating. Dynamic Island is temporarily hidden so it never drops below your camera — open Accessibility Settings and toggle Dynamic Island OFF then ON once to restore it on the camera cutout.</string>
     <string name="a11y_banner_cta">Open Accessibility Settings</string>
     <string name="song_finder_title">Song &amp; Gojol Finder</string>
     <string name="song_finder_subtitle_idle">Tap to recognize nearby music</string>
