@@ -11,8 +11,10 @@ import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -20,6 +22,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -56,6 +59,7 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
     private var currentTrack: MusicTrack? = null
     private var currentArtwork: Bitmap? = null
     private var resolveJob: Job? = null
+    private var metadataJob: Job? = null
     private var progressJob: Job? = null
     private var retryCountForTrack: Int = 0
     private var lastKnownPositionMs: Long = 0L
@@ -76,6 +80,15 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureForegroundNotification()
         when (intent?.action) {
+            ACTION_PLAY_LOCAL_URI -> {
+                val uri = intent.data
+                    ?: intent.clipData?.getItemAt(0)?.uri
+                    ?: intent.getStringExtra(EXTRA_LOCAL_URI_STRING)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                val mime = intent.getStringExtra(EXTRA_MIME_TYPE) ?: intent.type
+                if (uri != null) {
+                    playLocalUri(uri, mime)
+                }
+            }
             ACTION_PLAY_PAUSE -> togglePlayPause()
             ACTION_NEXT -> musicManager.skipNext()
             ACTION_PREV -> musicManager.skipPrevious()
@@ -106,8 +119,42 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
             .setLoadControl(loadControl)
             .build()
 
+        // Strictly audio-only playback: never allocate video decoders or render video frames
+        // even when playing audio directly out of local MP4/MKV/WEBM/MOV video files!
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    val track = currentTrack
+                    if (track != null && track.isLocalMedia) {
+                        val tracks = player.currentTracks
+                        val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+                        if (!tracks.isEmpty && !hasAudio) {
+                            val msg = getString(R.string.local_media_no_audio_track)
+                            Toast.makeText(this@OnlineMusicPlaybackService, msg, Toast.LENGTH_SHORT).show()
+                            player.stop()
+                            musicManager.onServiceError(msg)
+                            updateMediaSessionState(PlaybackState.STATE_ERROR)
+                            updateNotification()
+                            return
+                        }
+                        val dur = player.duration.takeIf { it > 0L } ?: track.durationMs
+                        val updatedTrack = if (dur > 0L && dur != track.durationMs) {
+                            track.copy(durationMs = dur, durationText = MusicFormatUtils.formatMs(dur))
+                        } else {
+                            track
+                        }
+                        currentTrack = updatedTrack
+                        val formatLabel = describeLocalAudioTrack(updatedTrack)
+                        musicManager.onLocalTrackMetadataUpdated(updatedTrack, formatLabel = formatLabel)
+                        updateMediaSessionMetadata(updatedTrack, currentArtwork, dur)
+                    }
+                }
                 publishPlayerProgress()
                 if (playbackState == Player.STATE_ENDED && lastEndedNonce != playNonce) {
                     lastEndedNonce = playNonce
@@ -127,14 +174,21 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
 
             override fun onPlayerError(error: PlaybackException) {
                 val track = currentTrack
-                if (track != null && retryCountForTrack < 2) {
+                if (track != null && !track.isLocalMedia && retryCountForTrack < 2) {
                     retryCountForTrack += 1
                     val resumeAt = player.currentPosition.coerceAtLeast(lastKnownPositionMs)
                     YtMusicClient.invalidateStreamCache(track.videoId)
                     resolveAndPlay(track, startPositionMs = resumeAt, forceRefresh = true)
                 } else {
-                    val msg = error.cause?.message ?: error.message ?: "Playback failed"
-                    musicManager.onServiceError("Stream error: $msg")
+                    val msg = if (track?.isLocalMedia == true) {
+                        getString(R.string.local_media_playback_failed)
+                    } else {
+                        "Stream error: ${error.cause?.message ?: error.message ?: "Playback failed"}"
+                    }
+                    if (track?.isLocalMedia == true) {
+                        Toast.makeText(this@OnlineMusicPlaybackService, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    musicManager.onServiceError(msg)
                     updateMediaSessionState(PlaybackState.STATE_ERROR)
                     updateNotification()
                 }
@@ -158,6 +212,7 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
 
     override fun playTrack(track: MusicTrack, startPositionMs: Long) {
         playNonce += 1L
+        metadataJob?.cancel()
         currentTrack = track
         currentArtwork = ArtworkCache.peek(track.thumbnailUrl)
         retryCountForTrack = 0
@@ -166,6 +221,11 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
         updateMediaSessionMetadata(track, currentArtwork, track.durationMs)
         updateMediaSessionState(PlaybackState.STATE_BUFFERING)
         ensureForegroundNotification()
+
+        if (track.isLocalMedia && track.localUri.isNotBlank()) {
+            startLocalExoPlayback(Uri.parse(track.localUri), startPositionMs = startPositionMs)
+            return
+        }
 
         // Load high-res album artwork asynchronously for Notification + Dynamic Island
         if (track.thumbnailUrl.isNotBlank()) {
@@ -181,6 +241,97 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
         }
 
         resolveAndPlay(track, startPositionMs = startPositionMs, forceRefresh = false)
+    }
+
+    private fun playLocalUri(uri: Uri, mimeType: String?) {
+        playNonce += 1L
+        resolveJob?.cancel()
+        metadataJob?.cancel()
+        retryCountForTrack = 0
+        lastKnownPositionMs = 0L
+
+        val initialTrack = LocalMediaHelper.buildInitialLocalTrack(
+            uriString = uri.toString(),
+            displayName = uri.lastPathSegment,
+            mimeType = mimeType
+        )
+        currentTrack = initialTrack
+        currentArtwork = ArtworkCache.peek(LocalMediaHelper.buildLocalArtworkKey(initialTrack.videoId))
+
+        musicManager.onLocalMediaPlaybackStarted(initialTrack, currentArtwork)
+        updateMediaSessionMetadata(initialTrack, currentArtwork, initialTrack.durationMs)
+        updateMediaSessionState(PlaybackState.STATE_BUFFERING)
+        ensureForegroundNotification()
+
+        // Start audio-only playback immediately with zero wait for thumbnail extraction
+        startLocalExoPlayback(uri, startPositionMs = 0L)
+
+        // Enrich title, artist, duration, and embedded art / video preview frame in background
+        val targetId = initialTrack.videoId
+        metadataJob = serviceScope.launch {
+            val inspection = LocalMediaHelper.inspectLocalMedia(applicationContext, uri, mimeType)
+            if (currentTrack?.videoId != targetId) return@launch
+            val liveDur = player.duration.takeIf { it > 0L } ?: inspection.track.durationMs
+            val enriched = inspection.track.copy(
+                durationMs = liveDur,
+                durationText = if (liveDur > 0L) MusicFormatUtils.formatMs(liveDur) else inspection.track.durationText
+            )
+            currentTrack = enriched
+            if (inspection.artwork != null) {
+                currentArtwork = inspection.artwork
+            }
+            val formatLabel = describeLocalAudioTrack(enriched)
+            musicManager.onLocalTrackMetadataUpdated(
+                track = enriched,
+                artwork = inspection.artwork,
+                formatLabel = formatLabel
+            )
+            updateMediaSessionMetadata(enriched, currentArtwork, liveDur)
+            updateNotification()
+        }
+    }
+
+    private fun startLocalExoPlayback(uri: Uri, startPositionMs: Long) {
+        resolveJob?.cancel()
+        player.stop()
+        val dataSourceFactory = DefaultDataSource.Factory(this)
+        val mediaItem = MediaItem.fromUri(uri)
+        val source = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+        player.setMediaSource(source)
+        if (startPositionMs > 0L) {
+            player.seekTo(startPositionMs)
+        }
+        player.prepare()
+        player.playWhenReady = true
+        publishPlayerProgress()
+    }
+
+    private fun describeLocalAudioTrack(track: MusicTrack): String {
+        val prefix = if (track.isVideoAudioOnly) "Video → Audio" else "Local Audio"
+        val audioFormat = player.currentTracks.groups
+            .firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+            ?.getTrackFormat(0)
+        val mime = audioFormat?.sampleMimeType.orEmpty().lowercase()
+        val codec = when {
+            "mpeg" in mime || "mp3" in mime -> "MP3"
+            "mp4a" in mime || "aac" in mime -> "AAC"
+            "opus" in mime -> "OPUS"
+            "vorbis" in mime -> "OGG"
+            "flac" in mime -> "FLAC"
+            "raw" in mime || "pcm" in mime -> "WAV"
+            "ac3" in mime || "eac3" in mime -> "AC3"
+            "amr" in mime -> "AMR"
+            else -> ""
+        }
+        val kbps = audioFormat?.bitrate?.takeIf { it > 0 }?.div(1000)
+        val khz = audioFormat?.sampleRate?.takeIf { it > 0 }?.let { sr ->
+            if (sr % 1000 == 0) "${sr / 1000} kHz" else "%.1f kHz".format(sr / 1000f)
+        }
+        val details = listOfNotNull(
+            codec.takeIf { it.isNotBlank() },
+            kbps?.let { "$it kbps" } ?: khz
+        )
+        return if (details.isNotEmpty()) "$prefix • ${details.joinToString(" • ")}" else "$prefix • Dynamic Island"
     }
 
     private fun resolveAndPlay(track: MusicTrack, startPositionMs: Long, forceRefresh: Boolean) {
@@ -275,6 +426,7 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
 
     override fun stopPlayback() {
         resolveJob?.cancel()
+        metadataJob?.cancel()
         progressJob?.cancel()
         runCatching { player.stop() }
         runCatching {
@@ -464,6 +616,7 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
     override fun onDestroy() {
         musicManager.detachPlaybackHost(this)
         resolveJob?.cancel()
+        metadataJob?.cancel()
         progressJob?.cancel()
         serviceScope.cancel()
         if (::mediaSession.isInitialized) {
@@ -482,6 +635,9 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
         private const val CHANNEL_ID = "island_online_music_playback"
         private const val NOTIF_ID = 4421
         const val ACTION_START = "com.island.dynamic.music.ACTION_START"
+        const val ACTION_PLAY_LOCAL_URI = "com.island.dynamic.music.ACTION_PLAY_LOCAL_URI"
+        const val EXTRA_MIME_TYPE = "com.island.dynamic.music.EXTRA_MIME_TYPE"
+        const val EXTRA_LOCAL_URI_STRING = "com.island.dynamic.music.EXTRA_LOCAL_URI_STRING"
         const val ACTION_PLAY_PAUSE = "com.island.dynamic.music.ACTION_PLAY_PAUSE"
         const val ACTION_NEXT = "com.island.dynamic.music.ACTION_NEXT"
         const val ACTION_PREV = "com.island.dynamic.music.ACTION_PREV"

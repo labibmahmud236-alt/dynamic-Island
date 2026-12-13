@@ -19,10 +19,20 @@ object ArtworkCache {
 
     fun peek(url: String): Bitmap? = if (url.isBlank()) null else cache.get(url)
 
+    fun put(key: String, bitmap: Bitmap) {
+        val clean = key.trim()
+        if (clean.isNotBlank()) {
+            cache.put(clean, bitmap)
+        }
+    }
+
     suspend fun loadBitmap(url: String, maxSizePx: Int = 512): Bitmap? {
         val clean = url.trim()
         if (clean.isBlank()) return null
         cache.get(clean)?.let { return it }
+        if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) {
+            return null
+        }
         return withContext(Dispatchers.IO) {
             cache.get(clean)?.let { return@withContext it }
             runCatching {

@@ -1286,28 +1286,44 @@ private fun FullPlayerSubTab(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { manager.toggleFavorite(track) },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Favorite",
-                                tint = if (isFav) palette.accentRed else palette.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.cardElevated)
-                                .clickable { onDownloadTrack(track) }
-                                .padding(horizontal = 7.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.Download, null, tint = palette.activePillBg, modifier = Modifier.size(13.dp))
-                            Text("Save MP3", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                        if (!track.isLocalMedia) {
+                            IconButton(
+                                onClick = { manager.toggleFavorite(track) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Favorite",
+                                    tint = if (isFav) palette.accentRed else palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.cardElevated)
+                                    .clickable { onDownloadTrack(track) }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Download, null, tint = palette.activePillBg, modifier = Modifier.size(13.dp))
+                                Text("Save MP3", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.activePillBg.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (track.isVideoAudioOnly) "Video → Audio" else "Local Audio",
+                                    color = palette.activePillBg,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }

@@ -39,10 +39,15 @@ data class MusicTrack(
     val durationMs: Long = 0L,
     val thumbnailUrl: String = "",
     val sourceLabel: String = "Music",
-    val resolveQuery: String = ""
+    val resolveQuery: String = "",
+    val localUri: String = "",
+    val isVideoAudioOnly: Boolean = false
 ) {
     val isPendingResolve: Boolean
         get() = videoId.startsWith("pending:")
+
+    val isLocalMedia: Boolean
+        get() = localUri.isNotBlank() || videoId.startsWith("local:")
 }
 
 data class MusicPlaylistCard(

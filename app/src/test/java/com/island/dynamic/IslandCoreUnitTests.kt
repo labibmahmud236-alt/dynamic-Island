@@ -1324,4 +1324,64 @@ class IslandCoreUnitTests {
             }
         }
     }
+
+    @Test
+    fun `local media helper classifies audio and video-as-audio intents cleanly and preserves backward-compatible track json`() {
+        // Audio MIME & extension detection
+        assertTrue(com.island.dynamic.tools.music.LocalMediaHelper.isAudioMedia("audio/mpeg", "song.mp3"))
+        assertTrue(com.island.dynamic.tools.music.LocalMediaHelper.isAudioMedia("application/ogg", "voice.ogg"))
+        assertTrue(com.island.dynamic.tools.music.LocalMediaHelper.isAudioMedia(null, "আমার_গজল.m4a"))
+        assertFalse(com.island.dynamic.tools.music.LocalMediaHelper.isVideoMedia("audio/mpeg", "song.mp3"))
+
+        // Video-as-audio MIME & extension detection
+        assertTrue(com.island.dynamic.tools.music.LocalMediaHelper.isVideoMedia("video/mp4", "lecture.mp4"))
+        assertTrue(com.island.dynamic.tools.music.LocalMediaHelper.isVideoMedia("video/x-matroska", "movie.mkv"))
+        assertTrue(com.island.dynamic.tools.music.LocalMediaHelper.isVideoMedia(null, "clip_01.webm"))
+        assertFalse(com.island.dynamic.tools.music.LocalMediaHelper.isVideoMedia("image/jpeg", "photo.jpg"))
+        assertFalse(com.island.dynamic.tools.music.LocalMediaHelper.isAudioMedia("application/pdf", "notes.pdf"))
+
+        // Clean display title extraction (English & Bangla filenames)
+        assertEquals(
+            "My Favorite Gojol",
+            com.island.dynamic.tools.music.LocalMediaHelper.cleanDisplayTitle("My_Favorite_Gojol.mp3")
+        )
+        assertEquals(
+            "বাংলা গজল ২০২৬",
+            com.island.dynamic.tools.music.LocalMediaHelper.cleanDisplayTitle("content://provider/files/বাংলা_গজল_২০২৬.mp4")
+        )
+        assertEquals(
+            "Local Audio",
+            com.island.dynamic.tools.music.LocalMediaHelper.cleanDisplayTitle("   ")
+        )
+
+        // Initial local tracks for Audio vs Video-as-Audio
+        val audioTrack = com.island.dynamic.tools.music.LocalMediaHelper.buildInitialLocalTrack(
+            uriString = "content://com.android.providers.media.documents/document/audio:42",
+            displayName = "Morning_Nasheed.mp3",
+            mimeType = "audio/mpeg"
+        )
+        assertTrue(audioTrack.isLocalMedia)
+        assertFalse(audioTrack.isVideoAudioOnly)
+        assertTrue(audioTrack.videoId.startsWith("local:"))
+        assertEquals("Morning Nasheed", audioTrack.title)
+        assertEquals("content://com.android.providers.media.documents/document/audio:42", audioTrack.localUri)
+
+        val videoAudioTrack = com.island.dynamic.tools.music.LocalMediaHelper.buildInitialLocalTrack(
+            uriString = "content://com.mi.android.globalFileexplorer/video_clip.mp4",
+            displayName = "Quran_Tilawat_4K.mp4",
+            mimeType = "video/mp4"
+        )
+        assertTrue(videoAudioTrack.isLocalMedia)
+        assertTrue(videoAudioTrack.isVideoAudioOnly)
+        assertEquals("Quran Tilawat 4K", videoAudioTrack.title)
+        assertEquals("Video → Audio", videoAudioTrack.sourceLabel)
+
+        // Backward-compatible deserialization of existing online_music_library.json tracks without localUri
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacyJson = """{"videoId":"dQw4w9WgXcQ","title":"Legacy Track","artist":"Artist"}"""
+        val decodedLegacy = codec.decodeFromString(com.island.dynamic.tools.music.MusicTrack.serializer(), legacyJson)
+        assertFalse(decodedLegacy.isLocalMedia)
+        assertFalse(decodedLegacy.isVideoAudioOnly)
+        assertEquals("", decodedLegacy.localUri)
+    }
 }

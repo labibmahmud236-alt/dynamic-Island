@@ -202,4 +202,6 @@
     <string name="song_finder_source_phone">ফোন অডিও</string>
     <string name="song_finder_phone_listening">ফোনের ভেতরের অডিও শুনছে… চিনলেই অটো বন্ধ হবে</string>
     <string name="song_finder_desc_phone_hint">Facebook Reels, TikTok, YouTube বা হেডফোনে চলা গান ও গজল সরাসরি শনাক্ত করে — চিনলেই অটো বন্ধ হয়</string>
+    <string name="local_media_no_audio_track">এই ভিডিওটিতে কোনো অডিও ট্র্যাক নেই</string>
+    <string name="local_media_playback_failed">এই ফাইলটি থেকে অডিও প্লে করা যায়নি</string>
 </resources>

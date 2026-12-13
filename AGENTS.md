@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.17` (`versionCode = 18`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.18` (`versionCode = 19`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (42/42 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (43/43 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 35 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 36 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -86,7 +86,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `service/IslandForegroundService.kt` — Persistent `specialUse` foreground service; starts monitors and attaches fallback `TYPE_APPLICATION_OVERLAY` when Accessibility is inactive.
 - `service/BootAndUpdateReceiver.kt` — Auto-restarts service on `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`.
 - `notification/IslandNotificationListenerService.kt` — Captures notifications, OTPs, inline replies, and feeds `MediaSessionMonitor`.
-- `media/MediaSessionMonitor.kt` — Tracks external + internal media sessions (properly clears pill when playback is stopped/paused/stale).
+- `media/MediaSessionMonitor.kt` & `media/IslandMediaIntentActivity.kt` — Tracks external + internal media sessions (properly clears pill when playback is stopped/paused/stale) + zero-window headless `ACTION_VIEW` (`audio/*`, `video/*`) handler playing local audio & video-as-audio straight inside Dynamic Island.
 - `cutout/CutoutDetector.kt` — Detects front camera cutout rect & status bar height (`computeClampedLeftX`, `computeTopY`).
 - `monitor/SystemMonitorsManager.kt` & `quickcontrols/QuickControlsController.kt` — Battery, network speed, SIM, Bluetooth earbuds, DND, Wi-Fi, brightness, volume, flashlight.
 - `statusbar/IconBlacklistManager.kt`, `ShizukuShellUserService.kt`, `StatusBarColorResolver.kt` — Rootless system icon hiding via Shizuku/ADB.
@@ -97,7 +97,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 
 ### Tool Engines (`tools/`)
 - `tools/hub/ToolHubManager.kt` — Aggregates all Hub tool controllers (`SmallToolsEngine`, `ClipboardAndShelfController`, `AiAndUsageEngine`, `WeatherTranslateAgentsEngine`, `ConversionManager`, `OnlineMusicManager`, `CaptureAndRecorderManager`).
-- `tools/music/` — `YtMusicClient.kt`, `OnlineMusicManager.kt`, `OnlineMusicPlaybackService.kt`, `ChunkedRangeHttpDataSource.kt`, `ArtworkCache.kt`, `MusicModels.kt`, `ShazamSignatureGenerator.kt`, `SongRecognizerManager.kt` (InnerTube YouTube Music streaming + ExoPlayer + MediaSession + Shazam-style 16 kHz acoustic Song & Gojol recognizer).
+- `tools/music/` — `YtMusicClient.kt`, `OnlineMusicManager.kt`, `OnlineMusicPlaybackService.kt`, `LocalMediaHelper.kt`, `ChunkedRangeHttpDataSource.kt`, `ArtworkCache.kt`, `MusicModels.kt`, `ShazamSignatureGenerator.kt`, `SongRecognizerManager.kt` (InnerTube YouTube Music streaming + local Audio & Video-as-Audio Dynamic Island playback + ExoPlayer + MediaSession + Shazam-style 16 kHz acoustic Song & Gojol recognizer).
 - `tools/downloader/` — `VideoDownloadManager.kt`, `VideoDownloadService.kt`, `YoutubeDlEngineHolder.kt`, `MediaStoreSaver.kt`, `DownloaderModels.kt` (wraps `third_party/ytdlp-*`).
 - `tools/converter/` — `ConversionManager.kt`, `ConversionFormat.kt`, `DocumentCodecs.kt`, `DocumentStructure.kt`, `PdfAndOcrEngine.kt`, `ImageAndMediaCodecs.kt`, `MediaConverter.kt`, `FileActionsToolkit.kt` (offline doc/image/OCR/audio/video conversion with Bangla Unicode font support).
 - `tools/capture/MediaAndAudioControllers.kt` — Voice recorder, MediaProjection screen recorder & screenshot capture.
@@ -115,7 +115,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (35 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression).
+- `IslandCoreUnitTests.kt` (36 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---

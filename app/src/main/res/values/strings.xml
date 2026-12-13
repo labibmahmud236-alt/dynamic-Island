@@ -202,4 +202,6 @@
     <string name="song_finder_source_phone">Phone Audio</string>
     <string name="song_finder_phone_listening">Listening to phone audio… auto-stops when detected</string>
     <string name="song_finder_desc_phone_hint">Direct internal audio capture for Facebook Reels, TikTok, YouTube &amp; headphones — auto-stops instantly when detected</string>
+    <string name="local_media_no_audio_track">This video has no audio track</string>
+    <string name="local_media_playback_failed">Could not play audio from this file</string>
 </resources>

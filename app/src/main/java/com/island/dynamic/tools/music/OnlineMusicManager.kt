@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioManager
 import androidx.core.content.ContextCompat
+import androidx.palette.graphics.Palette
 import com.island.dynamic.core.logging.CrashLogger
 import com.island.dynamic.core.util.Formatters
 import com.island.dynamic.data.repository.IslandStateCoordinator
@@ -448,25 +449,38 @@ class OnlineMusicManager @Inject constructor(
         shuffleEnabledOverride: Boolean? = null
     ) {
         val track = queue.getOrNull(index) ?: return
-        recordRecentlyPlayed(track)
+        if (!track.isLocalMedia) {
+            recordRecentlyPlayed(track)
+        }
+        val loadingLabel = when {
+            track.isVideoAudioOnly -> "Video → Audio • Local"
+            track.isLocalMedia -> "Local Audio • Device"
+            else -> "Loading stream..."
+        }
         _state.update {
             it.copy(
                 queue = queue,
                 currentIndex = index,
                 currentTrack = track,
                 shuffleEnabled = shuffleEnabledOverride ?: it.shuffleEnabled,
-                isResolvingStream = true,
+                isResolvingStream = !track.isLocalMedia,
                 isBuffering = true,
                 isPlaying = false,
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 bufferedPositionMs = 0L,
                 playbackError = null,
-                streamInfoLabel = "Loading stream...",
-                lyrics = null
+                streamInfoLabel = loadingLabel,
+                lyrics = null,
+                isLoadingLyrics = false
             )
         }
-        loadLyricsForTrack(track)
+        if (!track.isLocalMedia) {
+            loadLyricsForTrack(track)
+        } else {
+            lyricsJob?.cancel()
+            radioJob?.cancel()
+        }
         publishIslandActivityIfNoExternal(track = track, isPlaying = false, posMs = 0L, durMs = track.durationMs)
 
         val host = playbackHost
@@ -477,7 +491,7 @@ class OnlineMusicManager @Inject constructor(
             startPlaybackService()
         }
 
-        if (fetchAutoRadio && _state.value.autoRadioEnabled) {
+        if (!track.isLocalMedia && fetchAutoRadio && _state.value.autoRadioEnabled) {
             replenishAutoRadio(track.videoId)
         }
 
@@ -493,6 +507,87 @@ class OnlineMusicManager @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Called immediately when a local audio or video-as-audio file is launched headlessly
+     * via Android's "Open with → Dynamic Island" chooser.
+     */
+    internal fun onLocalMediaPlaybackStarted(track: MusicTrack, artwork: Bitmap? = null) {
+        pendingTrackToPlay = null
+        radioJob?.cancel()
+        lyricsJob?.cancel()
+        serialQueueBackup = listOf(track)
+        applyLocalArtworkCache(track.videoId, artwork)
+
+        val label = if (track.isVideoAudioOnly) "Video → Audio • Dynamic Island" else "Local Audio • Dynamic Island"
+        _state.update {
+            it.copy(
+                queue = listOf(track),
+                currentIndex = 0,
+                currentTrack = track,
+                shuffleEnabled = false,
+                isResolvingStream = false,
+                isBuffering = true,
+                isPlaying = false,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                bufferedPositionMs = 0L,
+                playbackError = null,
+                streamInfoLabel = label,
+                lyrics = null,
+                isLoadingLyrics = false
+            )
+        }
+        publishIslandActivityIfNoExternal(track = track, isPlaying = false, posMs = 0L, durMs = track.durationMs)
+    }
+
+    /**
+     * Enriches the active local audio/video track once ID3 tags, video thumbnail frame,
+     * or ExoPlayer audio codec details finish loading asynchronously.
+     */
+    internal fun onLocalTrackMetadataUpdated(
+        track: MusicTrack,
+        artwork: Bitmap? = null,
+        formatLabel: String? = null
+    ) {
+        if (artwork != null) {
+            applyLocalArtworkCache(track.videoId, artwork)
+        }
+        serialQueueBackup = serialQueueBackup.map { if (it.videoId == track.videoId) track else it }
+        _state.update { st ->
+            if (st.currentTrack?.videoId != track.videoId) return@update st
+            val mergedDur = track.durationMs.coerceAtLeast(st.durationMs)
+            st.copy(
+                currentTrack = track.copy(durationMs = mergedDur),
+                queue = st.queue.map { if (it.videoId == track.videoId) track.copy(durationMs = mergedDur) else it },
+                durationMs = mergedDur,
+                streamInfoLabel = formatLabel?.takeIf { it.isNotBlank() } ?: st.streamInfoLabel
+            )
+        }
+        val st = _state.value
+        val cur = st.currentTrack
+        if (cur != null && cur.videoId == track.videoId) {
+            publishIslandActivityIfNoExternal(cur, st.isPlaying, st.positionMs, st.durationMs)
+        }
+    }
+
+    private fun applyLocalArtworkCache(trackId: String, artwork: Bitmap?) {
+        if (artwork == null) {
+            if (cachedArtVideoId != trackId) {
+                cachedArtVideoId = trackId
+                cachedArtBytes = null
+                cachedAccentArgb = 0xFFEDE0C4
+            }
+            return
+        }
+        cachedArtVideoId = trackId
+        cachedArtBytes = Formatters.bitmapToCompressedBytes(artwork, maxDimensionPx = 192)
+        val paletteRgb = runCatching {
+            val p = Palette.from(artwork).generate()
+            p.getVibrantColor(p.getMutedColor(0xFFEDE0C4.toInt()))
+        }.getOrDefault(0xFFEDE0C4.toInt())
+        cachedAccentArgb = (0xFF000000L or (paletteRgb.toLong() and 0x00FFFFFFL))
     }
 
     internal fun onPendingTrackResolved(pendingVideoId: String, resolved: MusicTrack) {
@@ -610,9 +705,10 @@ class OnlineMusicManager @Inject constructor(
         )
 
         if (nextIdx in queue.indices) {
+            val nextTrack = queue[nextIdx]
             val nearEnd = nextIdx >= queue.size - 2
-            startPlaybackInternal(queue, nextIdx, fetchAutoRadio = nearEnd)
-        } else if (st.autoRadioEnabled && st.currentTrack != null) {
+            startPlaybackInternal(queue, nextIdx, fetchAutoRadio = nearEnd && !nextTrack.isLocalMedia)
+        } else if (st.autoRadioEnabled && st.currentTrack != null && !st.currentTrack.isLocalMedia) {
             // Fetch more radio songs, append strictly at the end, and advance sequentially
             val seed = st.currentTrack.videoId
             scope.launch {
@@ -627,6 +723,18 @@ class OnlineMusicManager @Inject constructor(
                     startPlaybackInternal(updated, curQueue.size, fetchAutoRadio = false)
                 }
             }
+        } else if (autoAdvanced && st.currentTrack?.isLocalMedia == true) {
+            // Local audio/video reached the end with Repeat Off — cleanly reset & clear collapsed pill
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    isResolvingStream = false,
+                    positionMs = 0L
+                )
+            }
+            removeOwnIslandActivityIfOwned()
+            coordinator.markNowPlayingPausedIfActive()
         }
     }
 
@@ -739,6 +847,7 @@ class OnlineMusicManager @Inject constructor(
     }
 
     fun downloadTrackAsMp3(track: MusicTrack) {
+        if (track.isLocalMedia) return
         if (track.isPendingResolve) {
             scope.launch {
                 val resolved = runCatching { YtMusicClient.resolvePlayableTrack(track) }.getOrNull()
@@ -854,7 +963,7 @@ class OnlineMusicManager @Inject constructor(
         val currentMedia = coordinator.uiState.value.allActivities
             .filterIsInstance<LiveActivityItem.MediaActivity>()
             .firstOrNull()
-        if (currentMedia != null && currentMedia.packageName != context.packageName && currentMedia.isPlaying) {
+        if (!isPlaying && currentMedia != null && currentMedia.packageName != context.packageName && currentMedia.isPlaying) {
             return
         }
 
@@ -862,12 +971,29 @@ class OnlineMusicManager @Inject constructor(
         val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
         val st = _state.value
         val isTransitioning = st.isBuffering || st.isResolvingStream
+        val appLabel = when {
+            track.isVideoAudioOnly -> "Video Audio"
+            track.isLocalMedia -> "Local Audio"
+            else -> "Island Music"
+        }
+        val fallbackArtist = when {
+            track.isVideoAudioOnly -> "Video → Audio"
+            track.isLocalMedia -> "Device Audio"
+            else -> "Online Music"
+        }
+
+        if (cachedArtVideoId != track.videoId && track.thumbnailUrl.isNotBlank()) {
+            ArtworkCache.peek(track.thumbnailUrl)?.let { cachedBmp ->
+                cachedArtVideoId = track.videoId
+                cachedArtBytes = Formatters.bitmapToCompressedBytes(cachedBmp, maxDimensionPx = 192)
+            }
+        }
 
         val activitySnapshot = LiveActivityItem.MediaActivity(
             packageName = context.packageName,
-            appName = "Island Music",
+            appName = appLabel,
             title = track.title,
-            artist = track.artist.ifBlank { "Online Music" },
+            artist = track.artist.ifBlank { fallbackArtist },
             albumArtBytes = if (cachedArtVideoId == track.videoId) cachedArtBytes else null,
             isPlaying = isPlaying,
             positionMs = posMs.coerceAtLeast(0L),
@@ -875,7 +1001,7 @@ class OnlineMusicManager @Inject constructor(
             accentColorArgb = cachedAccentArgb,
             shuffleEnabled = st.shuffleEnabled,
             repeatMode = st.repeatMode.ordinal,
-            outputDeviceName = "Island Music",
+            outputDeviceName = appLabel,
             volumeLevel = curVol,
             maxVolume = maxVol
         )
@@ -902,9 +1028,9 @@ class OnlineMusicManager @Inject constructor(
                     val curSt = _state.value
                     val updatedArtActivity = LiveActivityItem.MediaActivity(
                         packageName = context.packageName,
-                        appName = "Island Music",
+                        appName = appLabel,
                         title = track.title,
-                        artist = track.artist.ifBlank { "Online Music" },
+                        artist = track.artist.ifBlank { fallbackArtist },
                         albumArtBytes = cachedArtBytes,
                         isPlaying = curSt.isPlaying,
                         positionMs = curSt.positionMs,
@@ -912,7 +1038,7 @@ class OnlineMusicManager @Inject constructor(
                         accentColorArgb = cachedAccentArgb,
                         shuffleEnabled = curSt.shuffleEnabled,
                         repeatMode = curSt.repeatMode.ordinal,
-                        outputDeviceName = "Island Music",
+                        outputDeviceName = appLabel,
                         volumeLevel = curVol,
                         maxVolume = maxVol
                     )
