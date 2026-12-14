@@ -1582,4 +1582,348 @@ class IslandCoreUnitTests {
         assertEquals("", decoded.thumbnailUrl)
         assertEquals("", decoded.localThumbPath)
     }
+
+    @Test
+    fun `yt music playlist parser scopes strictly to playlist shelf and ignores suggestions and related continuations`() {
+        val sampleJson = JSONObject(
+            """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "secondaryContents": {
+                    "sectionListRenderer": {
+                      "contents": [
+                        {
+                          "musicPlaylistShelfRenderer": {
+                            "contents": [
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": {"videoId": "aaaaaaaaaaa"},
+                                  "flexColumns": [
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Gojol One"}]}}},
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Kalarab • 4:10"}]}}}
+                                  ]
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": {"videoId": "bbbbbbbbbbb"},
+                                  "flexColumns": [
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Gojol Two"}]}}},
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Abu Rayhan • 3:45"}]}}}
+                                  ]
+                                }
+                              },
+                              {
+                                "continuationItemRenderer": {
+                                  "continuationEndpoint": {
+                                    "continuationCommand": {"token": "REAL_PLAYLIST_PAGE2_TOKEN"}
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "musicShelfRenderer": {
+                            "title": {"runs": [{"text": "Suggestions"}]},
+                            "contents": [
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": {"videoId": "zzzzzzzzzzz"},
+                                  "flexColumns": [
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Random Suggested Song"}]}}},
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Unrelated Artist • 3:00"}]}}}
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "continuations": [
+                        {"nextContinuationData": {"continuation": "UNRELATED_RELATED_PLAYLISTS_TOKEN"}}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        val (tracks, nextToken) = YtMusicClient.parseYtMusicPlaylistPage(sampleJson, isContinuation = false)
+        assertEquals(listOf("aaaaaaaaaaa", "bbbbbbbbbbb"), tracks.map { it.videoId })
+        assertEquals("REAL_PLAYLIST_PAGE2_TOKEN", nextToken)
+
+        // When playlist shelf has NO continuation, sectionListRenderer's related continuation must NOT be followed!
+        val shortPlaylistJson = JSONObject(
+            """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "secondaryContents": {
+                    "sectionListRenderer": {
+                      "contents": [
+                        {
+                          "musicPlaylistShelfRenderer": {
+                            "contents": [
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "playlistItemData": {"videoId": "aaaaaaaaaaa"},
+                                  "flexColumns": [
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Only Track"}]}}},
+                                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist • 2:30"}]}}}
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "continuations": [
+                        {"nextContinuationData": {"continuation": "RELATED_SUGGESTIONS_TOKEN"}}
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val (shortTracks, shortCont) = YtMusicClient.parseYtMusicPlaylistPage(shortPlaylistJson, isContinuation = false)
+        assertEquals(listOf("aaaaaaaaaaa"), shortTracks.map { it.videoId })
+        assertNull(shortCont)
+    }
+
+    @Test
+    fun `youtube web 2026 lockupViewModel playlist parser extracts exact items and ignores recommendations shelf`() {
+        val webJson = JSONObject(
+            """
+            {
+              "metadata": {"playlistMetadataRenderer": {"title": "Top Bangla Gojol"}},
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "itemSectionRenderer": {
+                                  "contents": [
+                                    {
+                                      "lockupViewModel": {
+                                        "contentId": "-Q_L3nQopvw",
+                                        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                        "contentImage": {
+                                          "thumbnailViewModel": {
+                                            "image": {"sources": [{"url": "https://i.ytimg.com/vi/-Q_L3nQopvw/hqdefault.jpg"}]},
+                                            "overlays": [
+                                              {"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": {"text": "4:55"}}]}}
+                                            ]
+                                          }
+                                        },
+                                        "metadata": {
+                                          "lockupMetadataViewModel": {
+                                            "title": {"content": "Allah Allah | Abu Rayhan"},
+                                            "metadata": {
+                                              "contentMetadataViewModel": {
+                                                "metadataRows": [{"metadataParts": [{"text": {"content": "Holy Tune"}}]}]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "lockupViewModel": {
+                                        "contentId": "QVNi8lsPZ-A",
+                                        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                        "contentImage": {
+                                          "thumbnailViewModel": {
+                                            "image": {"sources": [{"url": "https://i.ytimg.com/vi/QVNi8lsPZ-A/hqdefault.jpg"}]},
+                                            "overlays": [
+                                              {"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": {"text": "5:12"}}]}}
+                                            ]
+                                          }
+                                        },
+                                        "metadata": {
+                                          "lockupMetadataViewModel": {
+                                            "title": {"content": "Jikrullah | Kalarab"},
+                                            "metadata": {
+                                              "contentMetadataViewModel": {
+                                                "metadataRows": [{"metadataParts": [{"text": {"content": "Holy Tune"}}]}]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "continuationItemViewModel": {
+                                  "continuationCommand": {
+                                    "innertubeCommand": {
+                                      "continuationCommand": {"token": "RECOMMENDED_SHELF_TOKEN_IGNORE"}
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertEquals("Top Bangla Gojol", YtMusicClient.parsePlaylistHeaderTitle(webJson))
+        val (tracks, nextToken) = YtMusicClient.parseYoutubeWebPlaylistPage(webJson, isContinuation = false)
+        assertEquals(listOf("-Q_L3nQopvw", "QVNi8lsPZ-A"), tracks.map { it.videoId })
+        assertEquals("Allah Allah | Abu Rayhan", tracks[0].title)
+        assertEquals("Holy Tune", tracks[0].artist)
+        assertEquals("4:55", tracks[0].durationText)
+        assertNull("Recommendation shelf continuation outside itemSectionRenderer must be ignored", nextToken)
+    }
+
+    @Test
+    fun `mix playlist panel parser extracts real title seed video id and ignores sidebar videos`() {
+        assertEquals("ebZj_nrmH-c", YtMusicClient.extractSeedVideoIdFromMixListId("RDebZj_nrmH-c"))
+        assertEquals("ebZj_nrmH-c", YtMusicClient.extractSeedVideoIdFromMixListId("RDAMVMebZj_nrmH-c"))
+        assertNull(YtMusicClient.extractSeedVideoIdFromMixListId("RDCLAK5uy_abc1234567890"))
+
+        val mixNextRaw = """
+            {
+              "contents": {
+                "twoColumnWatchNextResults": {
+                  "playlist": {
+                    "playlist": {
+                      "title": "Mix - Barsaat - Banjaare (Official Video)",
+                      "contents": [
+                        {
+                          "playlistPanelVideoRenderer": {
+                            "videoId": "ebZj_nrmH-c",
+                            "title": {"simpleText": "Barsaat - Banjaare (Official Video)"},
+                            "shortBylineText": {"runs": [{"text": "Banjaare"}]},
+                            "lengthText": {"simpleText": "3:06"}
+                          }
+                        },
+                        {
+                          "playlistPanelVideoRenderer": {
+                            "videoId": "RSZ5Vom6AKQ",
+                            "title": {"runs": [{"text": "Bairan"}]},
+                            "shortBylineText": {"runs": [{"text": "Banjaare"}]},
+                            "lengthText": {"simpleText": "3:22"}
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "secondaryResults": {
+                    "secondaryResults": {
+                      "results": [
+                        {
+                          "playlistPanelVideoRenderer": {
+                            "videoId": "xxxxxxxxxxx",
+                            "title": {"simpleText": "Unrelated Sidebar Item"}
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val parsed = YtMusicClient.parseNextPlaylistPanel(mixNextRaw)
+        assertEquals("Mix - Barsaat - Banjaare (Official Video)", parsed.title)
+        assertEquals(listOf("ebZj_nrmH-c", "RSZ5Vom6AKQ"), parsed.tracks.map { it.videoId })
+    }
+
+    @Test
+    fun `saved music links vault distinguishes playlists from single tracks and supports swipe delete undo`() {
+        val track1 = MusicTrack(
+            videoId = "ebZj_nrmH-c",
+            title = "Barsaat - Banjaare",
+            artist = "Banjaare",
+            durationText = "3:06",
+            thumbnailUrl = "https://i.ytimg.com/vi/ebZj_nrmH-c/hqdefault.jpg"
+        )
+        val track2 = MusicTrack(
+            videoId = "RSZ5Vom6AKQ",
+            title = "Bairan",
+            artist = "Banjaare",
+            durationText = "3:22",
+            thumbnailUrl = "https://i.ytimg.com/vi/RSZ5Vom6AKQ/hqdefault.jpg"
+        )
+        val track3 = MusicTrack(
+            videoId = "hHuG7FIKgtc",
+            title = "Ishq",
+            artist = "Faheem Abdullah",
+            durationText = "3:48",
+            thumbnailUrl = "https://i.ytimg.com/vi/hHuG7FIKgtc/hqdefault.jpg"
+        )
+
+        // 1. YouTube Mix / Playlist link saves as isPlaylist = true with lead cover thumbnail
+        val mixImport = com.island.dynamic.tools.music.MusicLinkImportResult(
+            title = "Mix - Barsaat - Banjaare",
+            subtitle = "25 audio tracks",
+            sourceUrl = "https://www.youtube.com/watch?v=ebZj_nrmH-c&list=RDebZj_nrmH-c",
+            playlistId = "RDebZj_nrmH-c",
+            tracks = listOf(track1, track2),
+            startVideoId = "ebZj_nrmH-c"
+        )
+        val savedMix = com.island.dynamic.tools.music.OnlineMusicManager.buildSavedLinkEntry(mixImport)
+        assertTrue(savedMix.isPlaylist)
+        assertEquals(2, savedMix.trackCount)
+        assertEquals("YouTube", savedMix.platformLabel)
+        assertEquals(track1.thumbnailUrl, savedMix.thumbnailUrl)
+
+        // 2. Single YouTube track link saves as isPlaylist = false even when related radio tracks exist in import
+        val singleImport = com.island.dynamic.tools.music.MusicLinkImportResult(
+            title = "Barsaat - Banjaare",
+            subtitle = "Loaded track + 1 related tracks",
+            sourceUrl = "https://youtu.be/ebZj_nrmH-c",
+            playlistId = null,
+            tracks = listOf(track1, track2),
+            startVideoId = "ebZj_nrmH-c"
+        )
+        val savedSingle = com.island.dynamic.tools.music.OnlineMusicManager.buildSavedLinkEntry(singleImport)
+        assertFalse(savedSingle.isPlaylist)
+        assertEquals(1, savedSingle.trackCount)
+        assertEquals("Banjaare", savedSingle.artist)
+        assertEquals("3:06", savedSingle.durationText)
+
+        // 3. Backward-compatible JSON deserialization for legacy SavedLinkPlaylist entries
+        val codec = Json { ignoreUnknownKeys = true }
+        val legacyJson = """{"id":"PL123","title":"Old Saved","sourceUrl":"https://youtube.com/playlist?list=PL123","trackCount":10}"""
+        val decodedLegacy = codec.decodeFromString(com.island.dynamic.tools.music.SavedLinkPlaylist.serializer(), legacyJson)
+        assertTrue("Legacy entries default cleanly to isPlaylist=true", decodedLegacy.isPlaylist)
+        assertEquals("", decodedLegacy.platformLabel)
+
+        // 4. Library & Saved Links Swipe-to-Delete + exact-index Undo restoration
+        val libList = listOf(track1, track2, track3)
+        val (afterLibDel, removedTrack) = com.island.dynamic.tools.music.OnlineMusicManager.removeTrackAtVideoId(libList, "RSZ5Vom6AKQ")
+        assertNotNull(removedTrack)
+        assertEquals(1, removedTrack!!.first)
+        assertEquals(listOf("ebZj_nrmH-c", "hHuG7FIKgtc"), afterLibDel.map { it.videoId })
+        val restoredLib = com.island.dynamic.tools.music.OnlineMusicManager.restoreIndexedTracks(afterLibDel, listOf(removedTrack))
+        assertEquals(listOf("ebZj_nrmH-c", "RSZ5Vom6AKQ", "hHuG7FIKgtc"), restoredLib.map { it.videoId })
+
+        val savedList = listOf(savedMix, savedSingle)
+        val (afterSavedDel, removedSaved) = com.island.dynamic.tools.music.OnlineMusicManager.removeSavedLinkAtId(savedList, savedMix.id)
+        assertNotNull(removedSaved)
+        assertEquals(listOf(savedSingle.id), afterSavedDel.map { it.id })
+        val restoredSaved = com.island.dynamic.tools.music.OnlineMusicManager.restoreIndexedSavedLinks(afterSavedDel, listOf(removedSaved!!))
+        assertEquals(listOf(savedMix.id, savedSingle.id), restoredSaved.map { it.id })
+    }
 }

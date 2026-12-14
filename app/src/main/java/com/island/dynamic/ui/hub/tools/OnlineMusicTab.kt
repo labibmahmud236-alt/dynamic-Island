@@ -33,9 +33,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
@@ -83,6 +84,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -90,6 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.island.dynamic.R
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.tools.hub.ToolHubManager
 import com.island.dynamic.tools.music.ArtworkCache
@@ -101,6 +104,7 @@ import com.island.dynamic.tools.music.MusicRepeatMode
 import com.island.dynamic.tools.music.MusicSearchFilter
 import com.island.dynamic.tools.music.MusicTrack
 import com.island.dynamic.tools.music.OnlineMusicManager
+import com.island.dynamic.tools.music.SavedLinkPlaylist
 import com.island.dynamic.tools.music.getOnlineMusicManager
 import com.island.dynamic.ui.hub.CrestActionHeader
 import com.island.dynamic.ui.hub.CrestCard
@@ -180,6 +184,142 @@ private fun TrackThumbnail(
     }
 }
 
+/**
+ * Visually distinguishes Saved Playlists / Mixes from Single Songs / Gojols:
+ * - **Single track (`isPlaylist == false`):** Clean flat single thumbnail.
+ * - **Playlist / Mix (`isPlaylist == true`):** YouTube-style stacked cover deck with 2 subtly
+ *   narrower card slivers peeking behind the top edge, a soft stacked bottom edge, and a sleek
+ *   translucent Mix / track-count badge so multi-track links are unmistakable at a glance.
+ */
+@Composable
+private fun SavedLinkThumbnail(
+    url: String,
+    isPlaylist: Boolean,
+    isMix: Boolean,
+    trackCount: Int,
+    size: Dp = 50.dp
+) {
+    val palette = LocalCrestPalette.current
+    if (!isPlaylist) {
+        Box(
+            modifier = Modifier
+                .width(size)
+                .height(size + 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            TrackThumbnail(url = url, size = size, cornerRadius = 10.dp)
+        }
+        return
+    }
+
+    val art = rememberTrackArtwork(url, sizePx = 224)
+    Box(
+        modifier = Modifier
+            .width(size)
+            .height(size + 8.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        // Furthest back stacked card peeking cleanly behind the top edge
+        Box(
+            modifier = Modifier
+                .width((size - 12.dp).coerceAtLeast(20.dp))
+                .height(size - 4.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.textSecondary.copy(alpha = 0.24f))
+                .border(
+                    width = 0.7.dp,
+                    color = palette.border.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(8.dp)
+                )
+        )
+        // Middle stacked card peeking cleanly between back card and main cover
+        Box(
+            modifier = Modifier
+                .padding(top = 3.dp)
+                .width((size - 6.dp).coerceAtLeast(24.dp))
+                .height(size - 2.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(palette.textSecondary.copy(alpha = 0.42f))
+                .border(
+                    width = 0.8.dp,
+                    color = palette.border.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(9.dp)
+                )
+        )
+        // Subtle stacked card lip peeking slightly beneath the front cover
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .width((size - 8.dp).coerceAtLeast(22.dp))
+                .height(5.dp)
+                .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
+                .background(palette.textSecondary.copy(alpha = 0.30f))
+        )
+        // Front primary cover card (elevated slightly above bottom lip)
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(size)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.cardElevated)
+                .border(
+                    width = 1.dp,
+                    color = palette.border.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (art != null) {
+                Image(
+                    bitmap = art,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = if (isMix) Icons.Rounded.Radio else Icons.AutoMirrored.Rounded.QueueMusic,
+                    contentDescription = null,
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(size * 0.45f)
+                )
+            }
+            // Translucent Mix / Playlist count badge (bottom-right corner)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xCC0D1014))
+                    .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = if (isMix) Icons.Rounded.Radio else Icons.AutoMirrored.Rounded.QueueMusic,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(9.dp)
+                )
+                val badgeText = when {
+                    isMix -> stringResource(R.string.music_saved_badge_mix)
+                    trackCount > 0 -> "$trackCount"
+                    else -> ""
+                }
+                if (badgeText.isNotBlank()) {
+                    Text(
+                        text = badgeText,
+                        color = Color.White,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnlineMusicTab(
@@ -196,7 +336,7 @@ fun OnlineMusicTab(
     val state by musicManager.state.collectAsState()
     val prefillLinkUrl by musicManager.prefillLinkUrl.collectAsState()
 
-    // 0 = Discover, 1 = Search, 2 = Link, 3 = Player, 4 = Library
+    // 0 = Home, 1 = Search, 2 = Link, 3 = Saved, 4 = Player, 5 = Library
     var subTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -233,7 +373,8 @@ fun OnlineMusicTab(
                     0 -> musicManager.refreshDiscover()
                     1 -> if (state.searchQuery.isNotBlank()) musicManager.performSearch()
                     2 -> if (state.linkInput.isNotBlank()) musicManager.importLinkUrl()
-                    3 -> state.currentTrack?.let { musicManager.playTrack(it, state.queue) }
+                    3 -> state.openedSavedLinkItem?.let { musicManager.openSavedVaultItem(it, autoPlay = false) }
+                    4 -> state.currentTrack?.let { musicManager.playTrack(it, state.queue) }
                     else -> musicManager.ensureDiscoverLoaded()
                 }
             },
@@ -251,7 +392,7 @@ fun OnlineMusicTab(
             }
         )
 
-        // 5-tab Crest segmented switcher: Discover | Search | Link | Player | Library
+        // 6-tab Crest segmented switcher: Home | Search | Link | Saved | Player | Library
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -262,38 +403,43 @@ fun OnlineMusicTab(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             listOf(
-                Triple("Home", Icons.Rounded.Explore, 0),
-                Triple("Search", Icons.Rounded.Search, 1),
-                Triple("Link", Icons.Rounded.Link, 2),
-                Triple(if (state.isPlaying) "Play" else "Player", Icons.Rounded.GraphicEq, 3),
-                Triple("Library", Icons.Rounded.LibraryMusic, 4)
+                Triple(stringResource(R.string.music_tab_home), Icons.Rounded.Explore, 0),
+                Triple(stringResource(R.string.music_tab_search), Icons.Rounded.Search, 1),
+                Triple(stringResource(R.string.music_tab_link), Icons.Rounded.Link, 2),
+                Triple(stringResource(R.string.music_tab_saved), Icons.Rounded.Bookmarks, 3),
+                Triple(
+                    if (state.isPlaying) stringResource(R.string.music_tab_play) else stringResource(R.string.music_tab_player),
+                    Icons.Rounded.GraphicEq,
+                    4
+                ),
+                Triple(stringResource(R.string.music_tab_library), Icons.Rounded.LibraryMusic, 5)
             ).forEach { (label, icon, idx) ->
                 val active = subTab == idx
-                Row(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (active) palette.activePillBg else Color.Transparent)
                         .clickable { subTab = idx }
-                        .padding(vertical = 6.dp, horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = label,
                         tint = when {
                             active -> palette.activePillFg
-                            idx == 3 && state.isPlaying -> palette.toggleGreen
+                            idx == 4 && state.isPlaying -> palette.toggleGreen
+                            idx == 3 && state.savedLinkPlaylists.isNotEmpty() -> palette.activePillBg
                             else -> palette.textSecondary
                         },
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
-                    Spacer(Modifier.width(3.dp))
                     Text(
                         text = label,
                         color = if (active) palette.activePillFg else palette.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -302,7 +448,7 @@ fun OnlineMusicTab(
             }
         }
 
-        // Scrollable sub-tab body
+        // Scrollable sub-tab body + floating 7-second Chrome-style Undo popup
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -345,6 +491,7 @@ fun OnlineMusicTab(
                     onPlayTrack = { track, list ->
                         musicManager.playTrack(track, list)
                     },
+                    onOpenSavedTab = { subTab = 3 },
                     onDownloadTrack = { track ->
                         musicManager.downloadTrackAsMp3(track)
                         Toast.makeText(context, "Downloading MP3: ${track.title}", Toast.LENGTH_SHORT).show()
@@ -352,7 +499,20 @@ fun OnlineMusicTab(
                     }
                 )
 
-                3 -> FullPlayerSubTab(
+                3 -> SavedLinksSubTab(
+                    state = state,
+                    manager = musicManager,
+                    onPlayTrack = { track, list ->
+                        musicManager.playTrack(track, list)
+                    },
+                    onDownloadTrack = { track ->
+                        musicManager.downloadTrackAsMp3(track)
+                        Toast.makeText(context, "Downloading MP3: ${track.title}", Toast.LENGTH_SHORT).show()
+                        onNavigateTool(HubToolId.VIDEO_DOWNLOADER)
+                    }
+                )
+
+                4 -> FullPlayerSubTab(
                     state = state,
                     manager = musicManager,
                     onJumpToSearch = { subTab = 1 },
@@ -376,15 +536,39 @@ fun OnlineMusicTab(
                     }
                 )
             }
+
+            // Floating 7-second Chrome-style Undo popup bar for Library & Saved Links deletions
+            val undoSnap = state.pendingUndoDelete
+            if (undoSnap != null) {
+                val undoMsg = if (undoSnap.isBulkClear) {
+                    stringResource(R.string.music_undo_cleared_recent, undoSnap.deletedCount)
+                } else {
+                    stringResource(R.string.music_undo_deleted_item, undoSnap.primaryTitle.ifBlank { "Track" })
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
+                ) {
+                    HubUndoDeleteBanner(
+                        message = undoMsg,
+                        nonce = state.undoBannerNonce,
+                        durationMs = OnlineMusicManager.UNDO_BANNER_DURATION_MS,
+                        onUndo = { musicManager.restorePendingUndoDelete() },
+                        onDismiss = { musicManager.dismissPendingUndoDelete() }
+                    )
+                }
+            }
         }
 
-        // Persistent Mini-Player bar when browsing Home / Search / Link / Library
+        // Persistent Mini-Player bar when browsing Home / Search / Link / Saved / Library
         val activeTrack = state.currentTrack
-        if (activeTrack != null && subTab != 3) {
+        if (activeTrack != null && subTab != 4) {
             MiniPlayerBar(
                 track = activeTrack,
                 state = state,
-                onOpenPlayer = { subTab = 3 },
+                onOpenPlayer = { subTab = 4 },
                 onPrevious = { musicManager.skipPrevious() },
                 onPlayPause = { musicManager.togglePlayPause() },
                 onNext = { musicManager.skipNext() },
@@ -665,6 +849,7 @@ private fun LinkImportSubTab(
     state: MusicPlayerUiState,
     manager: OnlineMusicManager,
     onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onOpenSavedTab: () -> Unit,
     onDownloadTrack: (MusicTrack) -> Unit
 ) {
     val context = LocalContext.current
@@ -678,12 +863,27 @@ private fun LinkImportSubTab(
     ) {
         CrestCard(padding = PaddingValues(11.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Stream Any Music Link or Playlist",
-                    color = palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Stream Any Music Link or Playlist",
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.savedLinkPlaylists.isNotEmpty()) {
+                        CrestChip(
+                            label = stringResource(R.string.music_saved_open_shortcut, state.savedLinkPlaylists.size),
+                            selected = false,
+                            leadingIcon = Icons.Rounded.Bookmarks,
+                            onClick = onOpenSavedTab
+                        )
+                    }
+                }
                 Text(
                     text = "Paste a YouTube, YT Music, Spotify, Shadhin Music, or Apple Music link to listen directly as audio — no download needed.",
                     color = palette.textSecondary,
@@ -848,7 +1048,11 @@ private fun LinkImportSubTab(
                                 leadingIcon = Icons.Rounded.BookmarkAdd,
                                 onClick = {
                                     manager.saveImportedPlaylist()
-                                    Toast.makeText(context, "Saved playlist!", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.music_saved_toast_playlist),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             )
                         }
@@ -870,61 +1074,468 @@ private fun LinkImportSubTab(
                 )
             }
         }
+        Spacer(Modifier.height(4.dp))
+    }
+}
 
-        // Saved YouTube / Link Playlists section
-        if (state.savedLinkPlaylists.isNotEmpty()) {
-            Text(
-                text = "Saved Playlists (${state.savedLinkPlaylists.size})",
-                color = palette.textPrimary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            state.savedLinkPlaylists.forEach { saved ->
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SavedLinksSubTab(
+    state: MusicPlayerUiState,
+    manager: OnlineMusicManager,
+    onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+    onDownloadTrack: (MusicTrack) -> Unit
+) {
+    val context = LocalContext.current
+    val palette = LocalCrestPalette.current
+    var revealedId by remember { mutableStateOf<String?>(null) }
+
+    val openedItem = state.openedSavedLinkItem
+    if (openedItem != null) {
+        val isMix = openedItem.browseOrListId.removePrefix("VL").startsWith("RD") &&
+            !openedItem.browseOrListId.removePrefix("VL").startsWith("RDCLAK")
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CrestCard(padding = PaddingValues(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = { manager.closeOpenedSavedLink() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        SavedLinkThumbnail(
+                            url = openedItem.thumbnailUrl,
+                            isPlaylist = true,
+                            isMix = isMix,
+                            trackCount = state.openedSavedLinkTracks.size.takeIf { it > 0 } ?: openedItem.trackCount,
+                            size = 44.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = openedItem.title,
+                                color = palette.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (state.isLoadingSavedLink) {
+                                    stringResource(R.string.music_saved_loading_tracks)
+                                } else {
+                                    listOf(
+                                        openedItem.platformLabel.ifBlank { "Playlist" },
+                                        stringResource(R.string.music_saved_tracks_count, state.openedSavedLinkTracks.size)
+                                    ).joinToString(" • ")
+                                },
+                                color = palette.textSecondary,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (state.openedSavedLinkTracks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CrestPrimaryButton(
+                                text = "Play All",
+                                onClick = {
+                                    onPlayTrack(state.openedSavedLinkTracks.first(), state.openedSavedLinkTracks)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CrestChip(
+                                label = "Shuffle",
+                                selected = false,
+                                leadingIcon = Icons.Rounded.Shuffle,
+                                onClick = { manager.playShuffled(state.openedSavedLinkTracks) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.isLoadingSavedLink) {
+                LoadingPlaceholderCard(stringResource(R.string.music_saved_loading_tracks))
+            } else if (state.openedSavedLinkError != null) {
+                CrestCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(state.openedSavedLinkError, color = palette.accentRed, fontSize = 11.5.sp)
+                        CrestPrimaryButton(
+                            text = "Retry",
+                            onClick = { manager.openSavedVaultItem(openedItem, autoPlay = false) }
+                        )
+                    }
+                }
+            } else if (state.openedSavedLinkTracks.isEmpty()) {
+                EmptyPlaceholderCard(stringResource(R.string.music_saved_open_error_empty))
+            } else {
+                state.openedSavedLinkTracks.forEachIndexed { idx, track ->
+                    MusicTrackRow(
+                        track = track,
+                        indexNumber = idx + 1,
+                        isCurrent = state.currentTrack?.videoId == track.videoId,
+                        isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
+                        isFavorite = manager.isFavorite(track.videoId),
+                        onClick = { onPlayTrack(track, state.openedSavedLinkTracks) },
+                        onToggleFavorite = { manager.toggleFavorite(track) },
+                        onAddQueue = { manager.addToQueueNext(track) },
+                        onDownload = { onDownloadTrack(track) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(if (state.pendingUndoDelete != null) 56.dp else 4.dp))
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Save Any Song / Gojol / Playlist Link Card
+        CrestCard(padding = PaddingValues(11.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.music_saved_vault_title),
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = stringResource(R.string.music_saved_vault_desc),
+                    color = palette.textSecondary,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.5.sp
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.card)
-                        .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .clickable { manager.openSavedPlaylist(saved, autoPlay = false) }
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.cardElevated)
+                        .border(1.dp, palette.border.copy(alpha = 0.65f), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TrackThumbnail(url = saved.thumbnailUrl, size = 42.dp, cornerRadius = 9.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = saved.title,
-                            color = palette.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (saved.trackCount > 0) "${saved.trackCount} tracks • Tap to load" else "Tap to stream playlist",
-                            color = palette.textSecondary,
-                            fontSize = 10.sp,
-                            maxLines = 1
+                    Icon(Icons.Rounded.Bookmarks, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (state.savedLinkInput.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.music_saved_input_hint),
+                                color = palette.textMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = state.savedLinkInput,
+                            onValueChange = { manager.updateSavedLinkInput(it) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(palette.activePillBg),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    manager.saveLinkToVault { saved ->
+                                        val toastText = if (saved.isPlaylist) {
+                                            context.getString(R.string.music_saved_toast_playlist)
+                                        } else {
+                                            context.getString(R.string.music_saved_toast_single)
+                                        }
+                                        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    IconButton(
-                        onClick = { manager.openSavedPlaylist(saved, autoPlay = true) },
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = palette.activePillBg, modifier = Modifier.size(20.dp))
+                    if (state.savedLinkInput.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear",
+                            tint = palette.textMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { manager.updateSavedLinkInput("") }
+                        )
                     }
-                    IconButton(
-                        onClick = { manager.removeSavedPlaylist(saved.id) },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CrestChip(
+                        label = "Paste",
+                        selected = false,
+                        leadingIcon = Icons.Rounded.ContentPaste,
+                        onClick = {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                            if (clip.isNotBlank()) {
+                                manager.updateSavedLinkInput(clip)
+                            } else {
+                                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                    CrestPrimaryButton(
+                        text = if (state.isSavingLink) {
+                            stringResource(R.string.music_saved_saving_btn)
+                        } else {
+                            stringResource(R.string.music_saved_save_btn)
+                        },
+                        enabled = state.savedLinkInput.isNotBlank() && !state.isSavingLink,
+                        onClick = {
+                            manager.saveLinkToVault { saved ->
+                                val toastText = if (saved.isPlaylist) {
+                                    context.getString(R.string.music_saved_toast_playlist)
+                                } else {
+                                    context.getString(R.string.music_saved_toast_single)
+                                }
+                                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    listOf("YouTube", "YT Music", "Spotify", "Apple Music", "Shadhin").forEach { tag ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.cardElevated)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(tag, color = palette.textMuted, fontSize = 9.5.sp)
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
+
+        state.saveLinkError?.let { err ->
+            CrestCard {
+                Text(err, color = palette.accentRed, fontSize = 11.5.sp)
+            }
+        }
+
+        // Saved Links Serial List Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.music_saved_list_header, state.savedLinkPlaylists.size),
+                color = palette.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (state.savedLinkPlaylists.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.song_finder_swipe_delete_hint),
+                    color = palette.textMuted,
+                    fontSize = 10.sp
+                )
+            }
+        }
+
+        if (state.savedLinkPlaylists.isEmpty()) {
+            EmptyPlaceholderCard(stringResource(R.string.music_saved_empty))
+        } else {
+            state.savedLinkPlaylists.forEachIndexed { idx, saved ->
+                val isMix = saved.isPlaylist &&
+                    saved.browseOrListId.removePrefix("VL").startsWith("RD") &&
+                    !saved.browseOrListId.removePrefix("VL").startsWith("RDCLAK")
+                val isRowLoading = state.loadingSavedLinkId == saved.id
+
+                HubSwipeToDeleteRow(
+                    itemKey = "saved_${saved.id}",
+                    isRevealed = revealedId == saved.id,
+                    onRevealChanged = { open ->
+                        revealedId = if (open) saved.id else if (revealedId == saved.id) null else revealedId
+                    },
+                    onDelete = {
+                        if (revealedId == saved.id) revealedId = null
+                        manager.deleteSavedLinkWithUndo(saved.id)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.card)
+                            .border(1.dp, palette.border.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                if (revealedId != null) {
+                                    revealedId = null
+                                } else {
+                                    manager.openSavedVaultItem(saved, autoPlay = !saved.isPlaylist)
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${idx + 1}",
+                            color = palette.textMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.width(18.dp)
+                        )
+                        SavedLinkThumbnail(
+                            url = saved.thumbnailUrl,
+                            isPlaylist = saved.isPlaylist,
+                            isMix = isMix,
+                            trackCount = saved.trackCount,
+                            size = 50.dp
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = saved.title,
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                val badgeLabel = when {
+                                    isMix -> stringResource(R.string.music_saved_badge_mix)
+                                    saved.isPlaylist -> stringResource(R.string.music_saved_badge_playlist)
+                                    else -> stringResource(R.string.music_saved_badge_single)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(
+                                            if (saved.isPlaylist) {
+                                                palette.activePillBg.copy(alpha = 0.16f)
+                                            } else {
+                                                palette.cardElevated
+                                            }
+                                        )
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        color = if (saved.isPlaylist) palette.activePillBg else palette.textSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                                val subMeta = if (saved.isPlaylist) {
+                                    listOf(
+                                        if (saved.trackCount > 0) stringResource(R.string.music_saved_tracks_count, saved.trackCount) else "",
+                                        saved.platformLabel
+                                    ).filter { it.isNotBlank() }.joinToString(" • ")
+                                } else {
+                                    listOf(
+                                        saved.artist,
+                                        saved.durationText,
+                                        saved.platformLabel
+                                    ).filter { it.isNotBlank() }.joinToString(" • ")
+                                }
+                                Text(
+                                    text = subMeta.ifBlank { "Tap to open" },
+                                    color = palette.textSecondary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
+                        }
+
+                        if (isRowLoading) {
+                            CircularProgressIndicator(
+                                color = palette.activePillBg,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .size(18.dp)
+                            )
+                        } else if (saved.isPlaylist) {
+                            IconButton(
+                                onClick = { manager.openSavedVaultItem(saved, autoPlay = true) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play Playlist",
+                                    tint = palette.activePillBg,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.activePillBg)
+                                    .clickable { manager.openSavedVaultItem(saved, autoPlay = true) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play Song",
+                                    tint = palette.activePillFg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(if (state.pendingUndoDelete != null) 56.dp else 4.dp))
     }
 }
 
@@ -1604,6 +2215,8 @@ private fun LibrarySubTab(
     onDownloadTrack: (MusicTrack) -> Unit
 ) {
     val palette = LocalCrestPalette.current
+    var revealedRowKey by remember { mutableStateOf<String?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1631,7 +2244,7 @@ private fun LibrarySubTab(
             }
         }
 
-        // Favorites Section
+        // Favorites Section (with Right-to-Left Swipe-to-Delete + Undo)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1644,35 +2257,61 @@ private fun LibrarySubTab(
                 fontWeight = FontWeight.Bold
             )
             if (state.favorites.isNotEmpty()) {
-                Text(
-                    "Play All",
-                    color = palette.activePillBg,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onPlayTrack(state.favorites.first(), state.favorites) }
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.song_finder_swipe_delete_hint),
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp
+                    )
+                    Text(
+                        "Play All",
+                        color = palette.activePillBg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onPlayTrack(state.favorites.first(), state.favorites) }
+                    )
+                }
             }
         }
 
         if (state.favorites.isEmpty()) {
             EmptyPlaceholderCard("Tap the heart icon on any song or gojol to save it here.")
         } else {
-            state.favorites.take(25).forEachIndexed { idx, track ->
-                MusicTrackRow(
-                    track = track,
-                    indexNumber = idx + 1,
-                    isCurrent = state.currentTrack?.videoId == track.videoId,
-                    isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
-                    isFavorite = true,
-                    onClick = { onPlayTrack(track, state.favorites) },
-                    onToggleFavorite = { manager.toggleFavorite(track) },
-                    onAddQueue = { manager.addToQueueNext(track) },
-                    onDownload = { onDownloadTrack(track) }
-                )
+            state.favorites.forEachIndexed { idx, track ->
+                val rowKey = "fav_${track.videoId}"
+                HubSwipeToDeleteRow(
+                    itemKey = rowKey,
+                    isRevealed = revealedRowKey == rowKey,
+                    onRevealChanged = { open ->
+                        revealedRowKey = if (open) rowKey else if (revealedRowKey == rowKey) null else revealedRowKey
+                    },
+                    onDelete = {
+                        if (revealedRowKey == rowKey) revealedRowKey = null
+                        manager.deleteFavoriteWithUndo(track.videoId)
+                    }
+                ) {
+                    MusicTrackRow(
+                        track = track,
+                        indexNumber = idx + 1,
+                        isCurrent = state.currentTrack?.videoId == track.videoId,
+                        isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
+                        isFavorite = true,
+                        onClick = {
+                            if (revealedRowKey != null) revealedRowKey = null
+                            else onPlayTrack(track, state.favorites)
+                        },
+                        onToggleFavorite = { manager.deleteFavoriteWithUndo(track.videoId) },
+                        onAddQueue = { manager.addToQueueNext(track) },
+                        onDownload = { onDownloadTrack(track) }
+                    )
+                }
             }
         }
 
-        // Recently Played Section
+        // Recently Played Section (with Right-to-Left Swipe-to-Delete + 7s Undo)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1687,33 +2326,63 @@ private fun LibrarySubTab(
                 fontWeight = FontWeight.Bold
             )
             if (state.recentlyPlayed.isNotEmpty()) {
-                Text(
-                    "Clear",
-                    color = palette.textMuted,
-                    fontSize = 11.sp,
-                    modifier = Modifier.clickable { manager.clearRecentHistory() }
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.song_finder_swipe_delete_hint),
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp
+                    )
+                    Text(
+                        "Clear",
+                        color = palette.textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable {
+                            revealedRowKey = null
+                            manager.clearRecentHistory()
+                        }
+                    )
+                }
             }
         }
 
         if (state.recentlyPlayed.isEmpty()) {
             EmptyPlaceholderCard("Songs, gojol, and audio stories you play will appear here.")
         } else {
-            state.recentlyPlayed.take(20).forEachIndexed { idx, track ->
-                MusicTrackRow(
-                    track = track,
-                    indexNumber = idx + 1,
-                    isCurrent = state.currentTrack?.videoId == track.videoId,
-                    isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
-                    isFavorite = manager.isFavorite(track.videoId),
-                    onClick = { onPlayTrack(track, state.recentlyPlayed) },
-                    onToggleFavorite = { manager.toggleFavorite(track) },
-                    onAddQueue = { manager.addToQueueNext(track) },
-                    onDownload = { onDownloadTrack(track) }
-                )
+            state.recentlyPlayed.forEachIndexed { idx, track ->
+                val rowKey = "recent_${track.videoId}"
+                HubSwipeToDeleteRow(
+                    itemKey = rowKey,
+                    isRevealed = revealedRowKey == rowKey,
+                    onRevealChanged = { open ->
+                        revealedRowKey = if (open) rowKey else if (revealedRowKey == rowKey) null else revealedRowKey
+                    },
+                    onDelete = {
+                        if (revealedRowKey == rowKey) revealedRowKey = null
+                        manager.deleteRecentlyPlayedWithUndo(track.videoId)
+                    }
+                ) {
+                    MusicTrackRow(
+                        track = track,
+                        indexNumber = idx + 1,
+                        isCurrent = state.currentTrack?.videoId == track.videoId,
+                        isPlaying = state.currentTrack?.videoId == track.videoId && state.isPlaying,
+                        isFavorite = manager.isFavorite(track.videoId),
+                        onClick = {
+                            if (revealedRowKey != null) revealedRowKey = null
+                            else onPlayTrack(track, state.recentlyPlayed)
+                        },
+                        onToggleFavorite = { manager.toggleFavorite(track) },
+                        onAddQueue = { manager.addToQueueNext(track) },
+                        onDownload = { onDownloadTrack(track) }
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(if (state.pendingUndoDelete != null) 56.dp else 4.dp))
     }
 }
 

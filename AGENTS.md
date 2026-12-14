@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.22` (`versionCode = 23`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.23` (`versionCode = 24`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (48/48 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (52/52 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 41 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 45 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -108,14 +108,14 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/hub/AppThemeGallery.kt` — `Customize → App & Hub UI Themes` studio + `GlassGlossinessControlCard` (`0.60–0.90` timeline scrubber).
 - `ui/hub/ExpandedToolHubPanel.kt` — Floating & in-app Tool-Hub shell (header, search, profile switcher, pin toggle, active tool router, bottom dock).
 - `ui/hub/HubDockNavBar.kt`, `HubStyledIcon.kt` & `AnimatedHubIcons.kt` — 17 animated bottom dock bar styles × 30 icon packs (14 Live Procedural Animated + 16 Static = 510 combinations), with clipped interior indicators, seamless right Settings cap join, and 36 bespoke Canvas animated icons.
-- `ui/hub/tools/` — UI tabs for all 35 tools (`MediaAndSystemTabs.kt`, `OnlineMusicTab.kt`, `SongFinderTab.kt`, `FilesConverterTab.kt`, `VideoDownloaderTab.kt`, `ProductivityTabs.kt`, `AiAndInfoTabs.kt`, `SmallUtilityTabs.kt`).
+- `ui/hub/tools/` — UI tabs for all 35 tools (`MediaAndSystemTabs.kt`, `OnlineMusicTab.kt`, `SwipeToDeleteComponents.kt`, `SongFinderTab.kt`, `FilesConverterTab.kt`, `VideoDownloaderTab.kt`, `ProductivityTabs.kt`, `AiAndInfoTabs.kt`, `SmallUtilityTabs.kt`).
 - `ui/screens/` — `DashboardScreen.kt` (live preview, Above-Status-Bar Accessibility recovery banner, service & custom status bar toggles, permission health, sandbox, app updater card), `CustomizationScreen.kt`, `AppsAndFiltersScreen.kt`, `SettingsHubScreen.kt`, `HistoryAndAdvancedScreen.kt`, `OnboardingScreen.kt`.
 - `ui/wizard/FirstRunWizardScreen.kt` — 5-page first-run Crest Setup Wizard.
 - `ui/components/AppUpdateDialog.kt` & `LivePreviewBanner.kt`.
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (41 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue + VISIONOS audio-only HLS parser, downloader URL utils + playlist picker & thumbnail derivation, small tools, Song Finder 30s sliding windows + YIN/DTW hum matcher + auto headphone routing + swipe-delete & undo restore, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
+- `IslandCoreUnitTests.kt` (45 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue + VISIONOS audio-only HLS parser + strictly scoped YouTube Music/Web 2026 `lockupViewModel`/Mix playlist parsers + Saved Links Vault & Library swipe-delete/undo, downloader URL utils + playlist picker & thumbnail derivation, small tools, Song Finder 30s sliding windows + YIN/DTW hum matcher + auto headphone routing + swipe-delete & undo restore, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---

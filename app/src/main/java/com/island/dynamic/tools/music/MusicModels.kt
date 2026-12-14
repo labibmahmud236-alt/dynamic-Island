@@ -71,8 +71,34 @@ data class SavedLinkPlaylist(
     val browseOrListId: String = "",
     val thumbnailUrl: String = "",
     val trackCount: Int = 0,
-    val savedAtMs: Long = System.currentTimeMillis()
+    val savedAtMs: Long = System.currentTimeMillis(),
+    val isPlaylist: Boolean = true,
+    val artist: String = "",
+    val platformLabel: String = "",
+    val durationText: String = ""
 )
+
+enum class MusicUndoScope {
+    RECENTLY_PLAYED,
+    FAVORITES,
+    SAVED_LINKS
+}
+
+data class MusicDeletedUndoSnapshot(
+    val scope: MusicUndoScope,
+    val deletedTracks: List<Pair<Int, MusicTrack>> = emptyList(),
+    val deletedSavedLinks: List<Pair<Int, SavedLinkPlaylist>> = emptyList(),
+    val isBulkClear: Boolean = false
+) {
+    val deletedCount: Int
+        get() = if (scope == MusicUndoScope.SAVED_LINKS) deletedSavedLinks.size else deletedTracks.size
+
+    val primaryTitle: String
+        get() = when (scope) {
+            MusicUndoScope.SAVED_LINKS -> deletedSavedLinks.firstOrNull()?.second?.title.orEmpty()
+            else -> deletedTracks.firstOrNull()?.second?.title.orEmpty()
+        }
+}
 
 data class MusicLinkImportResult(
     val title: String,
@@ -169,10 +195,22 @@ data class MusicPlayerUiState(
     val linkImportError: String? = null,
     val importedLinkResult: MusicLinkImportResult? = null,
     val savedLinkPlaylists: List<SavedLinkPlaylist> = emptyList(),
+    // Dedicated Saved Links Vault page (single songs/gojols + playlists/mixes)
+    val savedLinkInput: String = "",
+    val isSavingLink: Boolean = false,
+    val saveLinkError: String? = null,
+    val openedSavedLinkItem: SavedLinkPlaylist? = null,
+    val openedSavedLinkTracks: List<MusicTrack> = emptyList(),
+    val isLoadingSavedLink: Boolean = false,
+    val openedSavedLinkError: String? = null,
+    val loadingSavedLinkId: String? = null,
     // Library
     val favorites: List<MusicTrack> = emptyList(),
     val recentlyPlayed: List<MusicTrack> = emptyList(),
     val searchHistory: List<String> = emptyList(),
+    // 7-second Chrome-style Undo popup state (Library & Saved Links)
+    val pendingUndoDelete: MusicDeletedUndoSnapshot? = null,
+    val undoBannerNonce: Long = 0L,
     // Lyrics
     val lyrics: LyricsPayload? = null,
     val isLoadingLyrics: Boolean = false
@@ -277,6 +315,33 @@ object MusicUrlParser {
             "tidal.com" in lower ||
             "audiomack.com" in lower ||
             "music.amazon." in lower
+    }
+
+    fun detectPlatformLabel(url: String): String {
+        val lower = url.lowercase()
+        return when {
+            "music.youtube.com" in lower -> "YT Music"
+            isYoutubeUrl(lower) -> "YouTube"
+            isSpotifyUrl(lower) -> "Spotify"
+            isShadhinMusicUrl(lower) -> "Shadhin"
+            isAppleMusicUrl(lower) -> "Apple Music"
+            "soundcloud.com" in lower -> "SoundCloud"
+            "jiosaavn.com" in lower || "saavn.com" in lower -> "JioSaavn"
+            "gaana.com" in lower -> "Gaana"
+            "deezer.com" in lower -> "Deezer"
+            else -> "Music"
+        }
+    }
+
+    fun isLikelyPlaylistLink(url: String): Boolean {
+        val lower = url.lowercase()
+        if (extractYoutubePlaylistId(url) != null) return true
+        val spotify = extractSpotifyEntity(url)
+        if (spotify != null && spotify.first in setOf("playlist", "album", "artist", "show")) return true
+        if (isShadhinMusicUrl(url) && ("/details/p/" in lower || "/details/r/" in lower)) return true
+        if (isAppleMusicUrl(url) && ("/playlist/" in lower || "/album/" in lower)) return true
+        if ("/sets/" in lower || "/playlist" in lower || "/album/" in lower) return true
+        return false
     }
 }
 

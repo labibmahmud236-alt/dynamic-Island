@@ -86,6 +86,9 @@ class OnlineMusicManager @Inject constructor(
     private var searchJob: Job? = null
     private var homeJob: Job? = null
     private var linkJob: Job? = null
+    private var saveLinkJob: Job? = null
+    private var openSavedLinkJob: Job? = null
+    private var undoDismissJob: Job? = null
     private var radioJob: Job? = null
     private var lyricsJob: Job? = null
 
@@ -240,7 +243,9 @@ class OnlineMusicManager @Inject constructor(
                 sourceUrl = url,
                 browseOrListId = browseId,
                 thumbnailUrl = thumb,
-                trackCount = st.openedPlaylistTracks.size
+                trackCount = st.openedPlaylistTracks.size,
+                isPlaylist = true,
+                platformLabel = "YT Music"
             )
         )
     }
@@ -305,17 +310,162 @@ class OnlineMusicManager @Inject constructor(
 
     fun saveImportedPlaylist() {
         val imported = _state.value.importedLinkResult ?: return
-        val id = imported.playlistId ?: imported.startVideoId ?: imported.sourceUrl.hashCode().toString()
-        upsertSavedPlaylist(
-            SavedLinkPlaylist(
-                id = id,
-                title = imported.title,
-                sourceUrl = imported.sourceUrl,
-                browseOrListId = imported.playlistId.orEmpty(),
-                thumbnailUrl = imported.tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
-                trackCount = imported.tracks.size
+        upsertSavedPlaylist(buildSavedLinkEntry(imported))
+    }
+
+    fun updateSavedLinkInput(input: String) {
+        _state.update { it.copy(savedLinkInput = input, saveLinkError = null) }
+    }
+
+    /**
+     * Resolves any pasted single song/gojol OR playlist/mix link (YouTube, YT Music, Spotify,
+     * Apple Music, Shadhin Music, etc.) and saves it permanently into the Saved Links Vault
+     * with its real cover thumbnail, title, and Playlist-vs-Single classification.
+     */
+    fun saveLinkToVault(
+        rawUrl: String = _state.value.savedLinkInput,
+        onSaved: ((SavedLinkPlaylist) -> Unit)? = null
+    ) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            _state.update { it.copy(saveLinkError = "Paste a song, gojol, or playlist link first") }
+            return
+        }
+        saveLinkJob?.cancel()
+        _state.update {
+            it.copy(
+                savedLinkInput = trimmed,
+                isSavingLink = true,
+                saveLinkError = null
             )
-        )
+        }
+        saveLinkJob = scope.launch {
+            val res = YtMusicClient.resolveFromSharedLink(trimmed)
+            res.onSuccess { imported ->
+                val entry = buildSavedLinkEntry(imported)
+                upsertSavedPlaylist(entry)
+                _state.update {
+                    it.copy(
+                        savedLinkInput = "",
+                        isSavingLink = false,
+                        saveLinkError = null
+                    )
+                }
+                if (onSaved != null) {
+                    mainScope.launch { onSaved(entry) }
+                }
+            }.onFailure { err ->
+                crashLogger.logError("OnlineMusic", "Save link to vault failed: ${err.message}", err)
+                _state.update {
+                    it.copy(
+                        isSavingLink = false,
+                        saveLinkError = err.message ?: "Could not read details from this link"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens a saved vault item directly:
+     * - **Playlist / Mix (`isPlaylist == true`):** Opens its full track list inline inside the Saved tab
+     *   (or starts playing immediately if [autoPlay] is true).
+     * - **Single Song / Gojol (`isPlaylist == false`):** Resolves and plays that exact track immediately!
+     */
+    fun openSavedVaultItem(saved: SavedLinkPlaylist, autoPlay: Boolean = false) {
+        openSavedLinkJob?.cancel()
+        if (!saved.isPlaylist) {
+            _state.update {
+                it.copy(
+                    loadingSavedLinkId = saved.id,
+                    saveLinkError = null
+                )
+            }
+            openSavedLinkJob = scope.launch {
+                val res = YtMusicClient.resolveFromSharedLink(saved.sourceUrl)
+                res.onSuccess { imported ->
+                    val targetTrack = imported.startVideoId?.let { sid ->
+                        imported.tracks.firstOrNull { it.videoId == sid }
+                    } ?: imported.tracks.firstOrNull()
+                    if (targetTrack != null) {
+                        val refreshed = saved.copy(
+                            title = targetTrack.title.ifBlank { saved.title },
+                            thumbnailUrl = targetTrack.thumbnailUrl.ifBlank { saved.thumbnailUrl },
+                            artist = targetTrack.artist.ifBlank { saved.artist },
+                            durationText = targetTrack.durationText.ifBlank { saved.durationText },
+                            trackCount = 1
+                        )
+                        updateExistingSavedMetadata(refreshed)
+                        playTrack(targetTrack, listOf(targetTrack))
+                    }
+                    _state.update { it.copy(loadingSavedLinkId = null) }
+                }.onFailure { err ->
+                    crashLogger.logError("OnlineMusic", "Open saved single track failed: ${err.message}", err)
+                    _state.update {
+                        it.copy(
+                            loadingSavedLinkId = null,
+                            saveLinkError = err.message ?: "Could not load this song link"
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        _state.update {
+            it.copy(
+                openedSavedLinkItem = saved,
+                openedSavedLinkTracks = emptyList(),
+                isLoadingSavedLink = true,
+                openedSavedLinkError = null
+            )
+        }
+        openSavedLinkJob = scope.launch {
+            val res = YtMusicClient.resolveFromSharedLink(saved.sourceUrl)
+            res.onSuccess { imported ->
+                val leadThumb = imported.tracks.firstOrNull()?.thumbnailUrl.orEmpty()
+                val refreshed = saved.copy(
+                    title = imported.title.ifBlank { saved.title },
+                    thumbnailUrl = leadThumb.ifBlank { saved.thumbnailUrl },
+                    trackCount = imported.tracks.size.coerceAtLeast(saved.trackCount)
+                )
+                updateExistingSavedMetadata(refreshed)
+                _state.update {
+                    it.copy(
+                        openedSavedLinkItem = refreshed,
+                        openedSavedLinkTracks = imported.tracks,
+                        isLoadingSavedLink = false,
+                        openedSavedLinkError = null
+                    )
+                }
+                if (autoPlay && imported.tracks.isNotEmpty()) {
+                    val startTrack = imported.startVideoId?.let { sid ->
+                        imported.tracks.firstOrNull { it.videoId == sid }
+                    } ?: imported.tracks.first()
+                    playTrack(startTrack, imported.tracks)
+                }
+            }.onFailure { err ->
+                crashLogger.logError("OnlineMusic", "Open saved playlist failed: ${err.message}", err)
+                _state.update {
+                    it.copy(
+                        isLoadingSavedLink = false,
+                        openedSavedLinkError = err.message ?: "Could not load tracks from this playlist"
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeOpenedSavedLink() {
+        openSavedLinkJob?.cancel()
+        _state.update {
+            it.copy(
+                openedSavedLinkItem = null,
+                openedSavedLinkTracks = emptyList(),
+                isLoadingSavedLink = false,
+                openedSavedLinkError = null
+            )
+        }
     }
 
     fun openSavedPlaylist(saved: SavedLinkPlaylist, autoPlay: Boolean = false) {
@@ -323,15 +473,46 @@ class OnlineMusicManager @Inject constructor(
     }
 
     fun removeSavedPlaylist(id: String) {
+        deleteSavedLinkWithUndo(id)
+    }
+
+    fun deleteSavedLinkWithUndo(id: String) {
+        val current = _state.value.savedLinkPlaylists
+        val (remaining, removed) = removeSavedLinkAtId(current, id)
+        if (removed == null) return
         _state.update { st ->
-            st.copy(savedLinkPlaylists = st.savedLinkPlaylists.filterNot { it.id == id })
+            st.copy(
+                savedLinkPlaylists = remaining,
+                openedSavedLinkItem = if (st.openedSavedLinkItem?.id == id) null else st.openedSavedLinkItem,
+                openedSavedLinkTracks = if (st.openedSavedLinkItem?.id == id) emptyList() else st.openedSavedLinkTracks
+            )
+        }
+        persistLibraryAsync()
+        showUndoBanner(
+            MusicDeletedUndoSnapshot(
+                scope = MusicUndoScope.SAVED_LINKS,
+                deletedSavedLinks = listOf(removed),
+                isBulkClear = false
+            )
+        )
+    }
+
+    private fun updateExistingSavedMetadata(updatedEntry: SavedLinkPlaylist) {
+        _state.update { st ->
+            val idx = st.savedLinkPlaylists.indexOfFirst { it.id == updatedEntry.id }
+            if (idx < 0) return@update st
+            val mutable = st.savedLinkPlaylists.toMutableList()
+            mutable[idx] = updatedEntry
+            st.copy(savedLinkPlaylists = mutable)
         }
         persistLibraryAsync()
     }
 
     private fun upsertSavedPlaylist(entry: SavedLinkPlaylist) {
         _state.update { st ->
-            val updated = listOf(entry) + st.savedLinkPlaylists.filterNot { it.id == entry.id || it.sourceUrl == entry.sourceUrl }.take(49)
+            val updated = listOf(entry) + st.savedLinkPlaylists
+                .filterNot { it.id == entry.id || it.sourceUrl.equals(entry.sourceUrl, ignoreCase = true) }
+                .take(99)
             st.copy(savedLinkPlaylists = updated)
         }
         persistLibraryAsync()
@@ -636,10 +817,12 @@ class OnlineMusicManager @Inject constructor(
                     startVideoId = if (imp.startVideoId == pendingVideoId) resolved.videoId else imp.startVideoId
                 )
             }
+            val updatedOpenedSaved = st.openedSavedLinkTracks.map { if (it.videoId == pendingVideoId) resolved else it }
             st.copy(
                 queue = updatedQueue,
                 currentTrack = updatedCurrent,
-                importedLinkResult = updatedImport
+                importedLinkResult = updatedImport,
+                openedSavedLinkTracks = updatedOpenedSaved
             )
         }
         if (_state.value.currentTrack?.videoId == resolved.videoId) {
@@ -739,9 +922,8 @@ class OnlineMusicManager @Inject constructor(
         )
 
         if (nextIdx in queue.indices) {
-            val nextTrack = queue[nextIdx]
-            val nearEnd = nextIdx >= queue.size - 2
-            startPlaybackInternal(queue, nextIdx, fetchAutoRadio = nearEnd && !nextTrack.isLocalMedia)
+            // Keep exact playlist/queue serial order without injecting random radio tracks mid-playlist!
+            startPlaybackInternal(queue, nextIdx, fetchAutoRadio = false)
         } else if (st.autoRadioEnabled && st.currentTrack != null && !st.currentTrack.isLocalMedia) {
             // Fetch more radio songs, append strictly at the end, and advance sequentially
             val seed = st.currentTrack.videoId
@@ -875,9 +1057,88 @@ class OnlineMusicManager @Inject constructor(
 
     fun isFavorite(videoId: String): Boolean = _state.value.favorites.any { it.videoId == videoId }
 
+    fun deleteFavoriteWithUndo(videoId: String) {
+        val current = _state.value.favorites
+        val (remaining, removed) = removeTrackAtVideoId(current, videoId)
+        if (removed == null) return
+        _state.update { it.copy(favorites = remaining) }
+        persistLibraryAsync()
+        showUndoBanner(
+            MusicDeletedUndoSnapshot(
+                scope = MusicUndoScope.FAVORITES,
+                deletedTracks = listOf(removed),
+                isBulkClear = false
+            )
+        )
+    }
+
+    fun deleteRecentlyPlayedWithUndo(videoId: String) {
+        val current = _state.value.recentlyPlayed
+        val (remaining, removed) = removeTrackAtVideoId(current, videoId)
+        if (removed == null) return
+        _state.update { it.copy(recentlyPlayed = remaining) }
+        persistLibraryAsync()
+        showUndoBanner(
+            MusicDeletedUndoSnapshot(
+                scope = MusicUndoScope.RECENTLY_PLAYED,
+                deletedTracks = listOf(removed),
+                isBulkClear = false
+            )
+        )
+    }
+
     fun clearRecentHistory() {
+        val current = _state.value.recentlyPlayed
+        if (current.isEmpty()) return
+        val indexed = current.mapIndexed { idx, track -> idx to track }
         _state.update { it.copy(recentlyPlayed = emptyList()) }
         persistLibraryAsync()
+        showUndoBanner(
+            MusicDeletedUndoSnapshot(
+                scope = MusicUndoScope.RECENTLY_PLAYED,
+                deletedTracks = indexed,
+                isBulkClear = true
+            )
+        )
+    }
+
+    fun restorePendingUndoDelete() {
+        val snap = _state.value.pendingUndoDelete ?: return
+        undoDismissJob?.cancel()
+        _state.update { st ->
+            when (snap.scope) {
+                MusicUndoScope.RECENTLY_PLAYED -> st.copy(
+                    recentlyPlayed = restoreIndexedTracks(st.recentlyPlayed, snap.deletedTracks, maxCap = 50),
+                    pendingUndoDelete = null
+                )
+                MusicUndoScope.FAVORITES -> st.copy(
+                    favorites = restoreIndexedTracks(st.favorites, snap.deletedTracks, maxCap = 200),
+                    pendingUndoDelete = null
+                )
+                MusicUndoScope.SAVED_LINKS -> st.copy(
+                    savedLinkPlaylists = restoreIndexedSavedLinks(st.savedLinkPlaylists, snap.deletedSavedLinks, maxCap = 100),
+                    pendingUndoDelete = null
+                )
+            }
+        }
+        persistLibraryAsync()
+    }
+
+    fun dismissPendingUndoDelete() {
+        undoDismissJob?.cancel()
+        _state.update { it.copy(pendingUndoDelete = null) }
+    }
+
+    private fun showUndoBanner(snapshot: MusicDeletedUndoSnapshot) {
+        undoDismissJob?.cancel()
+        val nonce = System.nanoTime()
+        _state.update { it.copy(pendingUndoDelete = snapshot, undoBannerNonce = nonce) }
+        undoDismissJob = scope.launch {
+            delay(UNDO_BANNER_DURATION_MS)
+            _state.update { st ->
+                if (st.undoBannerNonce == nonce) st.copy(pendingUndoDelete = null) else st
+            }
+        }
     }
 
     fun downloadTrackAsMp3(track: MusicTrack) {
@@ -1152,6 +1413,94 @@ class OnlineMusicManager @Inject constructor(
         )
         scope.launch {
             runCatching { libraryFile.writeText(json.encodeToString(payload)) }
+        }
+    }
+
+    companion object {
+        const val UNDO_BANNER_DURATION_MS = 7_000L
+
+        internal fun buildSavedLinkEntry(imported: MusicLinkImportResult): SavedLinkPlaylist {
+            val url = imported.sourceUrl.trim()
+            val platform = MusicUrlParser.detectPlatformLabel(url)
+            val spotifyEntity = MusicUrlParser.extractSpotifyEntity(url)
+            val isPlaylist = when {
+                MusicUrlParser.extractYoutubePlaylistId(url) != null -> true
+                spotifyEntity != null -> spotifyEntity.first in setOf("playlist", "album", "artist", "show")
+                MusicUrlParser.isLikelyPlaylistLink(url) -> true
+                !MusicUrlParser.isYoutubeUrl(url) && imported.playlistId != null && imported.tracks.size > 1 -> true
+                else -> false
+            }
+            val leadTrack = imported.startVideoId?.let { sid ->
+                imported.tracks.firstOrNull { it.videoId == sid }
+            } ?: imported.tracks.firstOrNull()
+            val thumb = leadTrack?.thumbnailUrl.orEmpty()
+                .ifBlank { imported.tracks.firstOrNull { it.thumbnailUrl.isNotBlank() }?.thumbnailUrl.orEmpty() }
+            val id = when {
+                isPlaylist && !imported.playlistId.isNullOrBlank() -> imported.playlistId
+                !isPlaylist && !leadTrack?.videoId.isNullOrBlank() -> "single:${leadTrack!!.videoId}"
+                else -> "link:${url.lowercase().hashCode().toUInt()}"
+            }
+            return SavedLinkPlaylist(
+                id = id,
+                title = (if (!isPlaylist && !leadTrack?.title.isNullOrBlank()) leadTrack!!.title else imported.title)
+                    .ifBlank { "Saved $platform Link" },
+                sourceUrl = url,
+                browseOrListId = if (isPlaylist) imported.playlistId.orEmpty() else "",
+                thumbnailUrl = thumb,
+                trackCount = if (isPlaylist) imported.tracks.size else 1,
+                isPlaylist = isPlaylist,
+                artist = if (!isPlaylist) leadTrack?.artist.orEmpty() else "",
+                platformLabel = platform,
+                durationText = if (!isPlaylist) leadTrack?.durationText.orEmpty() else ""
+            )
+        }
+
+        internal fun removeTrackAtVideoId(
+            items: List<MusicTrack>,
+            videoId: String
+        ): Pair<List<MusicTrack>, Pair<Int, MusicTrack>?> {
+            val idx = items.indexOfFirst { it.videoId == videoId }
+            if (idx < 0) return items to null
+            val removed = items[idx]
+            val remaining = items.toMutableList().apply { removeAt(idx) }
+            return remaining to (idx to removed)
+        }
+
+        internal fun restoreIndexedTracks(
+            current: List<MusicTrack>,
+            deleted: List<Pair<Int, MusicTrack>>,
+            maxCap: Int = 100
+        ): List<MusicTrack> {
+            val out = current.toMutableList()
+            deleted.sortedBy { it.first }.forEach { (origIdx, item) ->
+                out.removeAll { it.videoId == item.videoId }
+                out.add(origIdx.coerceIn(0, out.size), item)
+            }
+            return out.take(maxCap)
+        }
+
+        internal fun removeSavedLinkAtId(
+            items: List<SavedLinkPlaylist>,
+            id: String
+        ): Pair<List<SavedLinkPlaylist>, Pair<Int, SavedLinkPlaylist>?> {
+            val idx = items.indexOfFirst { it.id == id }
+            if (idx < 0) return items to null
+            val removed = items[idx]
+            val remaining = items.toMutableList().apply { removeAt(idx) }
+            return remaining to (idx to removed)
+        }
+
+        internal fun restoreIndexedSavedLinks(
+            current: List<SavedLinkPlaylist>,
+            deleted: List<Pair<Int, SavedLinkPlaylist>>,
+            maxCap: Int = 100
+        ): List<SavedLinkPlaylist> {
+            val out = current.toMutableList()
+            deleted.sortedBy { it.first }.forEach { (origIdx, item) ->
+                out.removeAll { it.id == item.id }
+                out.add(origIdx.coerceIn(0, out.size), item)
+            }
+            return out.take(maxCap)
         }
     }
 }

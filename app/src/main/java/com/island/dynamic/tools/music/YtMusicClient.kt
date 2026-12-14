@@ -278,28 +278,45 @@ object YtMusicClient {
     suspend fun getPlaylistTracks(browseId: String): Result<List<MusicTrack>> =
         getPlaylistDetails(browseId).map { it.tracks }
 
-    suspend fun getPlaylistDetails(browseIdOrListId: String, seedVideoId: String? = null): Result<PlaylistDetailsResult> =
+    suspend fun getPlaylistDetails(
+        browseIdOrListId: String,
+        seedVideoId: String? = null,
+        preferYoutubeWeb: Boolean = false
+    ): Result<PlaylistDetailsResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val rawId = browseIdOrListId.trim()
                 val bareListId = rawId.removePrefix("VL")
 
-                // YouTube Mix / Auto-Radio playlists (RD...) resolve cleanly via /youtubei/v1/next
+                // YouTube Mix / Auto-Radio playlists (RD... except curated RDCLAK...) resolve via /youtubei/v1/next.
+                // Prefer www.youtube.com/next for regular YouTube Mix links so track order & title match YouTube!
                 if (bareListId.startsWith("RD") && !bareListId.startsWith("RDCLAK")) {
-                    val body = JSONObject()
-                        .put("context", webRemixContext())
-                        .put("playlistId", bareListId)
-                        .put("isAudioOnly", true)
-                    if (!seedVideoId.isNullOrBlank()) body.put("videoId", seedVideoId)
-                    val raw = httpPostJson(
-                        url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
-                        body = body.toString(),
-                        headers = webRemixHeaders()
-                    )
-                    val tracks = parseNextRadioResponse(raw)
-                    if (tracks.isNotEmpty()) {
-                        return@runCatching PlaylistDetailsResult(title = "YouTube Mix Playlist", tracks = tracks)
-                    }
+                    val effectiveSeed = seedVideoId?.trim()?.takeIf { it.length == 11 }
+                        ?: extractSeedVideoIdFromMixListId(bareListId)
+
+                    suspend fun fetchNextMix(useYoutubeWeb: Boolean): PlaylistDetailsResult? = runCatching {
+                        val body = JSONObject()
+                            .put("context", if (useYoutubeWeb) youtubeWebContext() else webRemixContext())
+                            .put("playlistId", bareListId)
+                        if (!useYoutubeWeb) body.put("isAudioOnly", true)
+                        if (!effectiveSeed.isNullOrBlank()) body.put("videoId", effectiveSeed)
+                        val raw = httpPostJson(
+                            url = if (useYoutubeWeb) {
+                                "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
+                            } else {
+                                "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
+                            },
+                            body = body.toString(),
+                            headers = if (useYoutubeWeb) youtubeWebHeaders() else webRemixHeaders()
+                        )
+                        val parsed = parseNextPlaylistPanel(raw)
+                        if (parsed.tracks.isNotEmpty()) parsed else null
+                    }.getOrNull()
+
+                    val primaryMix = fetchNextMix(useYoutubeWeb = preferYoutubeWeb)
+                    if (primaryMix != null) return@runCatching primaryMix
+                    val fallbackMix = fetchNextMix(useYoutubeWeb = !preferYoutubeWeb)
+                    if (fallbackMix != null) return@runCatching fallbackMix
                 }
 
                 val normalizedId = if (rawId.startsWith("VL") || rawId.startsWith("MPRE") || rawId.startsWith("UC")) {
@@ -308,8 +325,7 @@ object YtMusicClient {
                     "VL$rawId"
                 }
 
-                // Primary: YouTube Music browse (+ continuation pagination so >100 track playlists load completely!)
-                val ytMusicAttempt = runCatching {
+                suspend fun fetchFromYtMusic(): PlaylistDetailsResult? = runCatching {
                     val body = JSONObject()
                         .put("context", webRemixContext())
                         .put("browseId", normalizedId)
@@ -321,11 +337,12 @@ object YtMusicClient {
                     var root = JSONObject(raw)
                     val title = parsePlaylistHeaderTitle(root)
                     val allTracks = LinkedHashMap<String, MusicTrack>()
-                    parseTracksRecursively(root, defaultSource = "Playlist").forEach { allTracks.putIfAbsent(it.videoId, it) }
+                    val (firstTracks, firstCont) = parseYtMusicPlaylistPage(root, isContinuation = false)
+                    firstTracks.forEach { allTracks.putIfAbsent(it.videoId, it) }
 
-                    var contToken = extractContinuationToken(root)
+                    var contToken = firstCont
                     var page = 0
-                    while (!contToken.isNullOrBlank() && page < 4 && allTracks.size < 400) {
+                    while (!contToken.isNullOrBlank() && page < 8 && allTracks.size < 800) {
                         page += 1
                         val nextBody = JSONObject()
                             .put("context", webRemixContext())
@@ -339,57 +356,65 @@ object YtMusicClient {
                         }.getOrNull() ?: break
                         root = JSONObject(nextRaw)
                         val before = allTracks.size
-                        parseTracksRecursively(root, defaultSource = "Playlist").forEach { allTracks.putIfAbsent(it.videoId, it) }
+                        val (pageTracks, nextCont) = parseYtMusicPlaylistPage(root, isContinuation = true)
+                        pageTracks.forEach { allTracks.putIfAbsent(it.videoId, it) }
                         if (allTracks.size == before) break
-                        contToken = extractContinuationToken(root)
+                        contToken = nextCont
                     }
                     PlaylistDetailsResult(title = title.ifBlank { "Playlist" }, tracks = allTracks.values.toList())
-                }.getOrNull()
+                }.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
 
-                if (ytMusicAttempt != null && ytMusicAttempt.tracks.isNotEmpty()) {
-                    return@runCatching ytMusicAttempt
-                }
-
-                // Fallback: Regular YouTube Web browse (+ continuation pagination for >100 track Gojol/Story playlists!)
-                val webBody = JSONObject()
-                    .put("context", youtubeWebContext())
-                    .put("browseId", normalizedId)
-                val webRaw = httpPostJson(
-                    url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
-                    body = webBody.toString(),
-                    headers = youtubeWebHeaders()
-                )
-                var webRoot = JSONObject(webRaw)
-                val webTitle = parsePlaylistHeaderTitle(webRoot)
-                val allWebTracks = LinkedHashMap<String, MusicTrack>()
-                parseYoutubeWebPlaylistTracks(webRoot).forEach { allWebTracks.putIfAbsent(it.videoId, it) }
-
-                var webCont = extractContinuationToken(webRoot)
-                var webPage = 0
-                while (!webCont.isNullOrBlank() && webPage < 4 && allWebTracks.size < 400) {
-                    webPage += 1
-                    val nextBody = JSONObject()
+                suspend fun fetchFromYoutubeWeb(): PlaylistDetailsResult? = runCatching {
+                    val webBody = JSONObject()
                         .put("context", youtubeWebContext())
-                        .put("continuation", webCont)
-                    val nextRaw = runCatching {
-                        httpPostJson(
-                            url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
-                            body = nextBody.toString(),
-                            headers = youtubeWebHeaders()
-                        )
-                    }.getOrNull() ?: break
-                    webRoot = JSONObject(nextRaw)
-                    val before = allWebTracks.size
-                    parseYoutubeWebPlaylistTracks(webRoot).forEach { allWebTracks.putIfAbsent(it.videoId, it) }
-                    if (allWebTracks.size == before) break
-                    webCont = extractContinuationToken(webRoot)
+                        .put("browseId", normalizedId)
+                    val webRaw = httpPostJson(
+                        url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                        body = webBody.toString(),
+                        headers = youtubeWebHeaders()
+                    )
+                    var webRoot = JSONObject(webRaw)
+                    val webTitle = parsePlaylistHeaderTitle(webRoot)
+                    val allWebTracks = LinkedHashMap<String, MusicTrack>()
+                    val (firstTracks, firstCont) = parseYoutubeWebPlaylistPage(webRoot, isContinuation = false)
+                    firstTracks.forEach { allWebTracks.putIfAbsent(it.videoId, it) }
+
+                    var webCont = firstCont
+                    var webPage = 0
+                    while (!webCont.isNullOrBlank() && webPage < 8 && allWebTracks.size < 800) {
+                        webPage += 1
+                        val nextBody = JSONObject()
+                            .put("context", youtubeWebContext())
+                            .put("continuation", webCont)
+                        val nextRaw = runCatching {
+                            httpPostJson(
+                                url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                                body = nextBody.toString(),
+                                headers = youtubeWebHeaders()
+                            )
+                        }.getOrNull() ?: break
+                        webRoot = JSONObject(nextRaw)
+                        val before = allWebTracks.size
+                        val (pageTracks, nextCont) = parseYoutubeWebPlaylistPage(webRoot, isContinuation = true)
+                        pageTracks.forEach { allWebTracks.putIfAbsent(it.videoId, it) }
+                        if (allWebTracks.size == before) break
+                        webCont = nextCont
+                    }
+                    PlaylistDetailsResult(title = webTitle.ifBlank { "YouTube Playlist" }, tracks = allWebTracks.values.toList())
+                }.getOrNull()?.takeIf { it.tracks.isNotEmpty() }
+
+                val shouldPreferWeb = preferYoutubeWeb &&
+                    !bareListId.startsWith("MPRE") &&
+                    !bareListId.startsWith("RDCLAK") &&
+                    !bareListId.startsWith("OLAK")
+
+                val result = if (shouldPreferWeb) {
+                    fetchFromYoutubeWeb() ?: fetchFromYtMusic()
+                } else {
+                    fetchFromYtMusic() ?: fetchFromYoutubeWeb()
                 }
 
-                val webTracks = allWebTracks.values.toList()
-                if (webTracks.isEmpty()) {
-                    throw IllegalStateException("No playable items found in this playlist")
-                }
-                PlaylistDetailsResult(title = webTitle.ifBlank { "YouTube Playlist" }, tracks = webTracks)
+                result ?: throw IllegalStateException("No playable items found in this playlist")
             }
         }
 
@@ -410,7 +435,12 @@ object YtMusicClient {
             val videoId = MusicUrlParser.extractYoutubeVideoId(cleanUrl)
 
             if (!listId.isNullOrBlank()) {
-                val details = getPlaylistDetails(listId, seedVideoId = videoId).getOrThrow()
+                val preferWeb = !cleanUrl.contains("music.youtube.com", ignoreCase = true)
+                val details = getPlaylistDetails(
+                    browseIdOrListId = listId,
+                    seedVideoId = videoId,
+                    preferYoutubeWeb = preferWeb
+                ).getOrThrow()
                 return@runCatching MusicLinkImportResult(
                     title = details.title,
                     subtitle = "${details.tracks.size} audio tracks ready to stream",
@@ -1888,6 +1918,30 @@ object YtMusicClient {
     }
 
     internal fun parsePlaylistHeaderTitle(root: JSONObject): String {
+        // Check direct 2026 YouTube Web metadata & pageHeaderRenderer first
+        root.optJSONObject("metadata")
+            ?.optJSONObject("playlistMetadataRenderer")
+            ?.optString("title")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        root.optJSONObject("header")
+            ?.optJSONObject("pageHeaderRenderer")
+            ?.let { phr ->
+                val dynamicTitle = phr.optJSONObject("content")
+                    ?.optJSONObject("pageHeaderViewModel")
+                    ?.optJSONObject("title")
+                    ?.optJSONObject("dynamicTextViewModel")
+                    ?.optJSONObject("text")
+                    ?.optString("content")
+                    ?.trim()
+                    .orEmpty()
+                if (dynamicTitle.isNotBlank()) return dynamicTitle
+                val pageTitle = phr.optString("pageTitle").trim()
+                if (pageTitle.isNotBlank()) return pageTitle
+            }
+
         var found = ""
         fun walk(node: Any?) {
             if (found.isNotBlank()) return
@@ -1918,6 +1972,448 @@ object YtMusicClient {
         }
         walk(root)
         return found
+    }
+
+    internal fun extractSeedVideoIdFromMixListId(bareListId: String): String? {
+        val clean = bareListId.trim()
+        val candidate = when {
+            clean.startsWith("RDAMVM") && clean.length == 17 -> clean.substring(6)
+            clean.startsWith("RD") &&
+                !clean.startsWith("RDCLAK") &&
+                !clean.startsWith("RDEM") &&
+                !clean.startsWith("RDMM") &&
+                !clean.startsWith("RDQM") &&
+                clean.length == 13 -> clean.substring(2)
+            else -> null
+        }
+        return candidate?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+    }
+
+    private fun isSuggestionShelfTitle(title: String): Boolean {
+        val lower = title.trim().lowercase(Locale.ROOT)
+        if (lower.isBlank()) return false
+        return "suggestion" in lower ||
+            "recommended" in lower ||
+            "related" in lower ||
+            "might also like" in lower ||
+            "similar" in lower ||
+            "more from" in lower
+    }
+
+    /**
+     * Strictly-scoped YouTube Music playlist parser.
+     * Reads ONLY the real playlist shelf (`musicPlaylistShelfRenderer` on page 1, or
+     * `appendContinuationItemsAction` / `musicPlaylistShelfContinuation` on continuation pages)
+     * and extracts pagination tokens ONLY from inside the playlist shelf — NEVER from
+     * `sectionListRenderer.continuations` ("Related playlists" / "Suggestions") so random tracks
+     * are NEVER injected into a pasted playlist!
+     */
+    internal fun parseYtMusicPlaylistPage(
+        root: JSONObject,
+        isContinuation: Boolean
+    ): Pair<List<MusicTrack>, String?> {
+        val out = LinkedHashMap<String, MusicTrack>()
+        var nextToken: String? = null
+
+        fun parseItemsArray(items: JSONArray?) {
+            if (items == null) return
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i) ?: continue
+                obj.optJSONObject("musicResponsiveListItemRenderer")?.let { item ->
+                    parseResponsiveItemAsTrack(item, defaultSource = "Playlist")?.let { t ->
+                        out.putIfAbsent(t.videoId, t)
+                    }
+                }
+                if (nextToken == null) {
+                    obj.optJSONObject("continuationItemRenderer")?.let { cir ->
+                        nextToken = extractContinuationToken(cir)
+                    }
+                }
+            }
+        }
+
+        if (isContinuation) {
+            val actions = root.optJSONArray("onResponseReceivedActions")
+            if (actions != null) {
+                for (i in 0 until actions.length()) {
+                    val append = actions.optJSONObject(i)?.optJSONObject("appendContinuationItemsAction") ?: continue
+                    parseItemsArray(append.optJSONArray("continuationItems"))
+                }
+            }
+            root.optJSONObject("continuationContents")
+                ?.optJSONObject("musicPlaylistShelfContinuation")
+                ?.let { contShelf ->
+                    parseItemsArray(contShelf.optJSONArray("contents"))
+                    if (nextToken == null) {
+                        contShelf.optJSONArray("continuations")?.let { cArr ->
+                            nextToken = extractContinuationToken(JSONObject().put("continuations", cArr))
+                        }
+                    }
+                }
+            return out.values.toList() to nextToken
+        }
+
+        // Page 1: Locate `musicPlaylistShelfRenderer` strictly (skipping all other shelves & sectionList continuations!)
+        var playlistShelf: JSONObject? = null
+        fun findPlaylistShelf(node: Any?) {
+            if (playlistShelf != null) return
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("musicPlaylistShelfRenderer")?.let {
+                        playlistShelf = it
+                        return
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext() && playlistShelf == null) {
+                        val k = keys.next()
+                        if (k != "musicCarouselShelfRenderer") findPlaylistShelf(node.opt(k))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        if (playlistShelf != null) break
+                        findPlaylistShelf(node.opt(i))
+                    }
+                }
+            }
+        }
+        findPlaylistShelf(root)
+
+        if (playlistShelf != null) {
+            parseItemsArray(playlistShelf!!.optJSONArray("contents"))
+            if (nextToken == null) {
+                playlistShelf!!.optJSONArray("continuations")?.let { cArr ->
+                    nextToken = extractContinuationToken(JSONObject().put("continuations", cArr))
+                }
+            }
+            return out.values.toList() to nextToken
+        }
+
+        // Album / MPRE fallback: take ONLY the primary non-suggestion `musicShelfRenderer`
+        var primaryShelf: JSONObject? = null
+        fun findPrimaryMusicShelf(node: Any?) {
+            if (primaryShelf != null) return
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("musicShelfRenderer")?.let { shelf ->
+                        val shelfTitle = joinRuns(shelf.optJSONObject("title")).trim()
+                        if (!isSuggestionShelfTitle(shelfTitle)) {
+                            primaryShelf = shelf
+                            return
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext() && primaryShelf == null) {
+                        val k = keys.next()
+                        if (k != "musicCarouselShelfRenderer") findPrimaryMusicShelf(node.opt(k))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        if (primaryShelf != null) break
+                        findPrimaryMusicShelf(node.opt(i))
+                    }
+                }
+            }
+        }
+        findPrimaryMusicShelf(root)
+
+        if (primaryShelf != null) {
+            parseItemsArray(primaryShelf!!.optJSONArray("contents"))
+            if (nextToken == null) {
+                primaryShelf!!.optJSONArray("continuations")?.let { cArr ->
+                    nextToken = extractContinuationToken(JSONObject().put("continuations", cArr))
+                }
+            }
+        }
+        return out.values.toList() to nextToken
+    }
+
+    /**
+     * Strictly-scoped regular YouTube Web (`www.youtube.com`) playlist parser.
+     * Supports BOTH legacy `playlistVideoRenderer` AND 2026 `lockupViewModel` items strictly
+     * inside the primary playlist list container, ignoring `sectionListRenderer.contents[1..]`
+     * (recommended shelves / `horizontalShelfViewModel`) so ZERO random tracks leak in!
+     */
+    internal fun parseYoutubeWebPlaylistPage(
+        root: JSONObject,
+        isContinuation: Boolean
+    ): Pair<List<MusicTrack>, String?> {
+        val tracks = LinkedHashMap<String, MusicTrack>()
+        var nextToken: String? = null
+
+        fun parseSingleWebEntry(obj: JSONObject) {
+            obj.optJSONObject("playlistVideoRenderer")?.let { pvr ->
+                parsePlaylistVideoRenderer(pvr)?.let { tracks.putIfAbsent(it.videoId, it) }
+            }
+            obj.optJSONObject("lockupViewModel")?.let { lvm ->
+                parseLockupViewModelAsTrack(lvm)?.let { tracks.putIfAbsent(it.videoId, it) }
+            }
+            if (nextToken == null) {
+                obj.optJSONObject("continuationItemRenderer")?.let { cir ->
+                    nextToken = extractContinuationToken(cir)
+                }
+            }
+            if (nextToken == null) {
+                obj.optJSONObject("continuationItemViewModel")?.let { civm ->
+                    nextToken = extractContinuationToken(civm)
+                }
+            }
+        }
+
+        fun parseEntriesArray(arr: JSONArray?) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                parseSingleWebEntry(obj)
+            }
+        }
+
+        if (isContinuation) {
+            val actions = root.optJSONArray("onResponseReceivedActions")
+            if (actions != null) {
+                for (i in 0 until actions.length()) {
+                    val append = actions.optJSONObject(i)?.optJSONObject("appendContinuationItemsAction") ?: continue
+                    parseEntriesArray(append.optJSONArray("continuationItems"))
+                }
+            }
+            return tracks.values.toList() to nextToken
+        }
+
+        // Page 1: Strictly locate the primary playlist container inside `tabs[0].tabRenderer.content.sectionListRenderer.contents`
+        val sectionContents = root.optJSONObject("contents")
+            ?.optJSONObject("twoColumnBrowseResultsRenderer")
+            ?.optJSONArray("tabs")
+            ?.optJSONObject(0)
+            ?.optJSONObject("tabRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("sectionListRenderer")
+            ?.optJSONArray("contents")
+
+        if (sectionContents != null) {
+            for (s in 0 until sectionContents.length()) {
+                val itemSection = sectionContents.optJSONObject(s)?.optJSONObject("itemSectionRenderer") ?: continue
+                val ic = itemSection.optJSONArray("contents") ?: continue
+                // Check for legacy `playlistVideoListRenderer`
+                val pvlr = ic.optJSONObject(0)?.optJSONObject("playlistVideoListRenderer")
+                if (pvlr != null) {
+                    parseEntriesArray(pvlr.optJSONArray("contents"))
+                    if (nextToken == null) {
+                        pvlr.optJSONArray("continuations")?.let { cArr ->
+                            nextToken = extractContinuationToken(JSONObject().put("continuations", cArr))
+                        }
+                    }
+                    if (tracks.isNotEmpty()) return tracks.values.toList() to nextToken
+                }
+                // Check for 2026 `lockupViewModel` direct list (skip horizontalShelfViewModel recommendations!)
+                if (ic.optJSONObject(0)?.has("horizontalShelfViewModel") == true) continue
+                parseEntriesArray(ic)
+                if (tracks.isNotEmpty()) return tracks.values.toList() to nextToken
+            }
+        }
+
+        // Structural fallback for minimal/test JSON trees containing only `playlistVideoListRenderer`
+        var fallbackList: JSONObject? = null
+        fun findPvlr(node: Any?) {
+            if (fallbackList != null) return
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("playlistVideoListRenderer")?.let {
+                        fallbackList = it
+                        return
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext() && fallbackList == null) {
+                        findPvlr(node.opt(keys.next()))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        if (fallbackList != null) break
+                        findPvlr(node.opt(i))
+                    }
+                }
+            }
+        }
+        findPvlr(root)
+        if (fallbackList != null) {
+            parseEntriesArray(fallbackList!!.optJSONArray("contents"))
+            return tracks.values.toList() to nextToken
+        }
+
+        return parseYoutubeWebPlaylistTracks(root) to null
+    }
+
+    private fun parsePlaylistVideoRenderer(pvr: JSONObject): MusicTrack? {
+        val vid = pvr.optString("videoId").trim()
+        if (vid.length != 11) return null
+        val titleObj = pvr.optJSONObject("title")
+        val title = joinRuns(titleObj).ifBlank { titleObj?.optString("simpleText").orEmpty() }.trim()
+        if (title.isBlank()) return null
+        val ownerObj = pvr.optJSONObject("shortBylineText")
+        val owner = joinRuns(ownerObj).ifBlank { ownerObj?.optString("simpleText").orEmpty() }.trim()
+        val lenObj = pvr.optJSONObject("lengthText")
+        val durText = lenObj?.optString("simpleText").orEmpty().ifBlank { joinRuns(lenObj) }.trim()
+        val thumbs = pvr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+        } else ""
+        return MusicTrack(
+            videoId = vid,
+            title = title,
+            artist = owner.ifBlank { "YouTube" },
+            durationText = durText,
+            durationMs = MusicFormatUtils.parseDurationToMs(durText),
+            thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl(rawThumb, vid),
+            sourceLabel = "Playlist"
+        )
+    }
+
+    private fun parseLockupViewModelAsTrack(lvm: JSONObject): MusicTrack? {
+        val contentType = lvm.optString("contentType").trim()
+        if (contentType.isNotBlank() && contentType != "LOCKUP_CONTENT_TYPE_VIDEO") return null
+        val vid = lvm.optString("contentId").trim()
+        if (vid.length != 11) return null
+
+        val metaVm = lvm.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+        val title = metaVm?.optJSONObject("title")?.optString("content")?.trim().orEmpty()
+        if (title.isBlank()) return null
+
+        val artist = metaVm?.optJSONObject("metadata")
+            ?.optJSONObject("contentMetadataViewModel")
+            ?.optJSONArray("metadataRows")
+            ?.optJSONObject(0)
+            ?.optJSONArray("metadataParts")
+            ?.optJSONObject(0)
+            ?.optJSONObject("text")
+            ?.optString("content")
+            ?.trim()
+            .orEmpty()
+
+        val thumbVm = lvm.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
+        val sources = thumbVm?.optJSONObject("image")?.optJSONArray("sources")
+        val rawThumb = if (sources != null && sources.length() > 0) {
+            sources.optJSONObject(sources.length() - 1)?.optString("url").orEmpty()
+        } else ""
+
+        var durText = ""
+        val overlays = thumbVm?.optJSONArray("overlays")
+        if (overlays != null) {
+            for (i in 0 until overlays.length()) {
+                val badges = overlays.optJSONObject(i)
+                    ?.optJSONObject("thumbnailBottomOverlayViewModel")
+                    ?.optJSONArray("badges") ?: continue
+                for (b in 0 until badges.length()) {
+                    val candidate = badges.optJSONObject(b)
+                        ?.optJSONObject("thumbnailBadgeViewModel")
+                        ?.optString("text")
+                        ?.trim()
+                        .orEmpty()
+                    if (MusicFormatUtils.parseDurationToMs(candidate) > 0L) {
+                        durText = candidate
+                        break
+                    }
+                }
+                if (durText.isNotBlank()) break
+            }
+        }
+
+        return MusicTrack(
+            videoId = vid,
+            title = title,
+            artist = artist.ifBlank { "YouTube" },
+            durationText = durText,
+            durationMs = MusicFormatUtils.parseDurationToMs(durText),
+            thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl(rawThumb, vid),
+            sourceLabel = "Playlist"
+        )
+    }
+
+    internal fun parseNextPlaylistPanel(raw: String): PlaylistDetailsResult {
+        val root = JSONObject(raw)
+        var title = ""
+        val out = LinkedHashMap<String, MusicTrack>()
+
+        fun parsePanelContents(contents: JSONArray?) {
+            if (contents == null) return
+            for (i in 0 until contents.length()) {
+                val vr = contents.optJSONObject(i)?.optJSONObject("playlistPanelVideoRenderer") ?: continue
+                val vid = vr.optString("videoId").trim()
+                if (vid.length != 11) continue
+                val tObj = vr.optJSONObject("title")
+                val trackTitle = joinRuns(tObj).ifBlank { tObj?.optString("simpleText").orEmpty() }.ifBlank { "Track" }
+                val artist = joinRuns(vr.optJSONObject("shortBylineText"))
+                    .ifBlank { joinRuns(vr.optJSONObject("longBylineText")) }
+                val lenObj = vr.optJSONObject("lengthText")
+                val durText = joinRuns(lenObj).ifBlank { lenObj?.optString("simpleText").orEmpty() }
+                val thumbs = vr.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                    thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                } else ""
+                out.putIfAbsent(
+                    vid,
+                    MusicTrack(
+                        videoId = vid,
+                        title = trackTitle,
+                        artist = artist.substringBefore(" • ").trim(),
+                        durationText = durText,
+                        durationMs = MusicFormatUtils.parseDurationToMs(durText),
+                        thumbnailUrl = MusicFormatUtils.upgradeThumbnailUrl(rawThumb, vid),
+                        sourceLabel = "Mix"
+                    )
+                )
+            }
+        }
+
+        // Case 1: Regular YouTube Web `/next` (`twoColumnWatchNextResults.playlist.playlist`)
+        val webPlaylist = root.optJSONObject("contents")
+            ?.optJSONObject("twoColumnWatchNextResults")
+            ?.optJSONObject("playlist")
+            ?.optJSONObject("playlist")
+        if (webPlaylist != null) {
+            title = webPlaylist.optString("title").trim()
+                .ifBlank { joinRuns(webPlaylist.optJSONObject("titleText")).trim() }
+            parsePanelContents(webPlaylist.optJSONArray("contents"))
+        }
+
+        // Case 2: YouTube Music `/next` (`playlistPanelRenderer` — never scraping related tabs)
+        if (out.isEmpty()) {
+            var panelObj: JSONObject? = null
+            fun findPanel(node: Any?) {
+                if (panelObj != null) return
+                when (node) {
+                    is JSONObject -> {
+                        node.optJSONObject("playlistPanelRenderer")?.let {
+                            panelObj = it
+                            return
+                        }
+                        val keys = node.keys()
+                        while (keys.hasNext() && panelObj == null) {
+                            findPanel(node.opt(keys.next()))
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            if (panelObj != null) break
+                            findPanel(node.opt(i))
+                        }
+                    }
+                }
+            }
+            findPanel(root)
+            panelObj?.let { panel ->
+                if (title.isBlank()) {
+                    title = panel.optString("title").trim()
+                        .ifBlank { joinRuns(panel.optJSONObject("titleText")).trim() }
+                }
+                parsePanelContents(panel.optJSONArray("contents"))
+            }
+        }
+
+        val finalTitle = title.ifBlank {
+            out.values.firstOrNull()?.title?.let { "Mix - $it" } ?: "YouTube Mix"
+        }
+        return PlaylistDetailsResult(title = finalTitle, tracks = out.values.toList())
     }
 
     internal fun parseYoutubeWebSearchResponse(raw: String): MusicSearchResult {

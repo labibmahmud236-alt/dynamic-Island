@@ -61,7 +61,7 @@ When you tap the **Dynamic Island pill** at the top of your phone from your **Ho
 
 **Floating Screens Shown:** `Floating Island → Island Music`, `Files Converter`, and `4K Downloader`  
 **What These Floating Boxes Do:**
-- **Floating Island Music & Radio:** Browse and stream **Bangla Gojol**, **Bangla Songs**, Trending tracks, and Auto-Radio (`Home`, `Search`, `Link`, `Player`, `Library`) right from the top of your screen without leaving your current app.
+- **Floating Island Music & Radio:** Browse and stream **Bangla Gojol**, **Bangla Songs**, Trending tracks, exact-order YouTube Playlists & Mixes, Saved Music Links Vault (stacked playlist covers vs flat single covers), Swipe-to-Delete Library with 7s Undo, and Auto-Radio (`Home`, `Search`, `Link`, `Saved`, `Player`, `Library`) right from the top of your screen without leaving your current app.
 - **Floating File Converter:** Tap `+ Pick Files`, `Paste`, or `Folder` to convert between `TXT`, `PDF`, `DOCX`, `MD`, `HTML`, `RTF`, `ODT`, `EPUB` (with full Bangla Unicode support), images + OCR, audio, and video completely offline.
 - **Floating 4K Video & Audio Downloader:** Paste any **YouTube** (including full **Playlists & Mixes** with real cover thumbnails, individual select/uncheck checkboxes, and Video/Audio format selection), **TikTok**, **Instagram**, **Facebook**, or **Pinterest** URL right into the popup island, toggle **Video** or **Audio**, browse History with Snaptube-style offline thumbnails, or tap **Update Engine** anytime.
 
@@ -374,8 +374,8 @@ Open the **Dynamic Island** app icon anytime to access the full-screen Dashboard
 
 1. Go to **[GitHub Releases](https://github.com/labibmahmud236-alt/dynamic-Island/releases/latest)**.
 2. Download the matching signed APK for your device:
-   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.22-arm64-v8a.apk`
-   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.22-armeabi-v7a.apk`
+   - **Modern 64-bit Android phones (Recommended):** `DynamicIsland-v1.0.23-arm64-v8a.apk`
+   - **Older 32-bit Android phones:** `DynamicIsland-v1.0.23-armeabi-v7a.apk`
 3. Install the APK, open **Dynamic Island**, and complete the quick **Guided Setup Wizard** (grant **Display Over Other Apps**, **Accessibility Service** for top-cutout touch & overlay coverage, and **Notification Access**).
 4. Once installed, future updates arrive automatically inside **Home → App Updates**!
 

@@ -146,7 +146,12 @@ class VideoDownloadManager @Inject constructor(
             val ytSeedVideoId = DownloaderUrlUtils.extractYoutubeVideoId(cleanUrl)
 
             val loaded: Result<PlaylistPreview> = if (!ytListId.isNullOrBlank()) {
-                val fastRes = YtMusicClient.getPlaylistDetails(ytListId, seedVideoId = ytSeedVideoId)
+                val preferWeb = !cleanUrl.contains("music.youtube.com", ignoreCase = true)
+                val fastRes = YtMusicClient.getPlaylistDetails(
+                    browseIdOrListId = ytListId,
+                    seedVideoId = ytSeedVideoId,
+                    preferYoutubeWeb = preferWeb
+                )
                 if (fastRes.isSuccess && fastRes.getOrThrow().tracks.isNotEmpty()) {
                     val details = fastRes.getOrThrow()
                     val entries = details.tracks.map { tr ->
