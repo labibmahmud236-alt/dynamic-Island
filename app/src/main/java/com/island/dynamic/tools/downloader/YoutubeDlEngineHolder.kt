@@ -20,6 +20,9 @@ data class YtDlpAudioResult(
 object YoutubeDlEngineHolder {
 
     @Volatile
+    private var isYtDlpCoreReady: Boolean = false
+
+    @Volatile
     var isReady: Boolean = false
         private set
 
@@ -32,18 +35,41 @@ object YoutubeDlEngineHolder {
         private set
 
     @Synchronized
-    fun ensureInitialized(context: Context): Boolean {
-        if (isReady) return true
+    fun ensureYtDlpOnlyInitialized(context: Context): Boolean {
+        if (isYtDlpCoreReady) return true
         val app = context.applicationContext
         return try {
             val t0 = System.currentTimeMillis()
             val ytdl = YoutubeDL.getInstance()
             ytdl.init(app)
+            isYtDlpCoreReady = true
+            lastError = null
+            version = runCatching { ytdl.version(app).orEmpty() }.getOrDefault("")
+            Log.i("IslandDownloader", "yt-dlp core initialized in ${System.currentTimeMillis() - t0}ms (v$version)")
+            true
+        } catch (t: Throwable) {
+            lastError = readableError(t)
+            Log.e("IslandDownloader", "yt-dlp core init failed", t)
+            false
+        }
+    }
+
+    @Synchronized
+    fun ensureInitialized(context: Context): Boolean {
+        if (isReady) return true
+        val app = context.applicationContext
+        return try {
+            val t0 = System.currentTimeMillis()
+            if (!isYtDlpCoreReady) {
+                val ytdl = YoutubeDL.getInstance()
+                ytdl.init(app)
+                isYtDlpCoreReady = true
+                version = runCatching { ytdl.version(app).orEmpty() }.getOrDefault("")
+            }
             FFmpeg.getInstance().init(app)
             isReady = true
             lastError = null
-            version = runCatching { ytdl.version(app).orEmpty() }.getOrDefault("")
-            Log.i("IslandDownloader", "yt-dlp initialized in ${System.currentTimeMillis() - t0}ms (v$version)")
+            Log.i("IslandDownloader", "yt-dlp + FFmpeg initialized in ${System.currentTimeMillis() - t0}ms (v$version)")
             true
         } catch (t: Throwable) {
             lastError = readableError(t)
@@ -83,13 +109,14 @@ object YoutubeDlEngineHolder {
      */
     fun resolveAudioStream(context: Context, videoId: String): Result<YtDlpAudioResult> = runCatching {
         val app = context.applicationContext
-        if (!ensureInitialized(app)) {
+        if (!ensureYtDlpOnlyInitialized(app)) {
             throw IllegalStateException(lastError ?: "yt-dlp engine init failed")
         }
         val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
             addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
             addOption("--no-playlist")
             addOption("--no-warnings")
+            addOption("--no-check-certificates")
         }
         val info = YoutubeDL.getInstance().getInfo(request)
         val audioFormats = info.formats.orEmpty()

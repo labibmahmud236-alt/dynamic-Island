@@ -179,6 +179,14 @@
     <string name="song_finder_fetching_stream">প্লে ও ডাউনলোড লিংক খোঁজা হচ্ছে…</string>
     <string name="song_finder_play_btn">প্লে করুন</string>
     <string name="song_finder_pause_btn">পজ</string>
+    <string name="song_finder_stop_btn">থামান</string>
+    <string name="song_finder_starting_btn">চালু হচ্ছে…</string>
+    <string name="song_finder_playing_now">এখন চলছে</string>
+    <string name="song_finder_delete_btn">ডিলিট</string>
+    <string name="song_finder_swipe_delete_hint">ডিলিট করতে বামে সোয়াইপ করুন</string>
+    <string name="song_finder_deleted_item">মুছে ফেলা হয়েছে: \"%1$s\"</string>
+    <string name="song_finder_cleared_all">%1$d টি সেভ করা আইটেম মুছে ফেলা হয়েছে</string>
+    <string name="song_finder_undo_btn">আনডু</string>
     <string name="song_finder_mp3_btn">MP3</string>
     <string name="song_finder_video_btn">ভিডিও</string>
     <string name="song_finder_open_music_player">সম্পূর্ণ Island Music প্লেয়ারে খুলুন</string>

@@ -19,12 +19,15 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.island.dynamic.MainActivity
 import com.island.dynamic.R
@@ -105,10 +108,10 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                60_000, // maxBufferMs
-                1_200,  // bufferForPlaybackMs (snappy start)
-                2_500   // bufferForPlaybackAfterRebufferMs
+                12_000, // minBufferMs
+                50_000, // maxBufferMs
+                500,    // bufferForPlaybackMs (instant start!)
+                1_200   // bufferForPlaybackAfterRebufferMs
             )
             .build()
 
@@ -364,17 +367,30 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
                 val dur = resolved.durationMs.takeIf { it > 0L } ?: resolvedTrack.durationMs
                 updateMediaSessionMetadata(resolvedTrack, currentArtwork, dur)
 
-                val httpFactory = ChunkedRangeHttpDataSource.Factory(
-                    userAgent = resolved.userAgent,
-                    knownContentLength = resolved.contentLength
-                )
-
-                val mediaItem = MediaItem.Builder()
-                    .setUri(resolved.audioUrl)
-                    .setMimeType(resolved.mimeType)
-                    .build()
-
-                val source = ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
+                val source = if (resolved.isHls) {
+                    val hlsHttpFactory = DefaultHttpDataSource.Factory()
+                        .setUserAgent(resolved.userAgent)
+                        .setConnectTimeoutMs(10_000)
+                        .setReadTimeoutMs(12_000)
+                        .setAllowCrossProtocolRedirects(true)
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(resolved.audioUrl)
+                        .setMimeType(MimeTypes.APPLICATION_M3U8)
+                        .build()
+                    HlsMediaSource.Factory(hlsHttpFactory)
+                        .setAllowChunklessPreparation(true)
+                        .createMediaSource(mediaItem)
+                } else {
+                    val httpFactory = ChunkedRangeHttpDataSource.Factory(
+                        userAgent = resolved.userAgent,
+                        knownContentLength = resolved.contentLength
+                    )
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(resolved.audioUrl)
+                        .setMimeType(resolved.mimeType)
+                        .build()
+                    ProgressiveMediaSource.Factory(httpFactory).createMediaSource(mediaItem)
+                }
                 player.setMediaSource(source)
                 if (startPositionMs > 0L) {
                     player.seekTo(startPositionMs)

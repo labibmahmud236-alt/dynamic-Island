@@ -1489,4 +1489,53 @@ class IslandCoreUnitTests {
         assertFalse(decoded.matchedByHum)
         assertFalse(decoded.matchedByLyrics)
     }
+
+    @Test
+    fun `yt music client parses visionos audio only hls playlists respecting default track and quality preference`() {
+        val sampleMasterM3u8 = """
+            #EXTM3U
+            #EXT-X-INDEPENDENT-SEGMENTS
+            #EXT-X-MEDIA:URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/233/index.m3u8",TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+            #EXT-X-MEDIA:URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8",TYPE=AUDIO,GROUP-ID="234",NAME="Default",DEFAULT=YES,AUTOSELECT=YES
+            #EXT-X-MEDIA:URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/235/dub.m3u8",TYPE=AUDIO,GROUP-ID="235",NAME="Spanish Dub",DEFAULT=NO,AUTOSELECT=NO
+            #EXT-X-STREAM-INF:BANDWIDTH=1200000,AUDIO="234"
+            https://manifest.googlevideo.com/api/manifest/hls_playlist/video/index.m3u8
+        """.trimIndent()
+
+        val high = YtMusicClient.parseBestHlsAudioPlaylistUrl(sampleMasterM3u8, com.island.dynamic.tools.music.MusicQualityPref.AUTO_HIGH)
+        assertNotNull(high)
+        assertEquals("https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8", high!!.first)
+        assertEquals(128, high.second)
+
+        val saver = YtMusicClient.parseBestHlsAudioPlaylistUrl(sampleMasterM3u8, com.island.dynamic.tools.music.MusicQualityPref.DATA_SAVER)
+        assertNotNull(saver)
+        assertEquals("https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/233/index.m3u8", saver!!.first)
+        assertEquals(48, saver.second)
+
+        assertNull(YtMusicClient.parseBestHlsAudioPlaylistUrl("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500\nhttps://example.com/v.m3u8", com.island.dynamic.tools.music.MusicQualityPref.AUTO_HIGH))
+    }
+
+    @Test
+    fun `song finder swipe delete and undo restore preserve exact history order without duplicates`() {
+        val a = com.island.dynamic.tools.music.RecognizedSongItem(id = "s1", title = "Hasbi Rabbi", artist = "Gojol")
+        val b = com.island.dynamic.tools.music.RecognizedSongItem(id = "s2", title = "Faasle", artist = "Kaavish")
+        val c = com.island.dynamic.tools.music.RecognizedSongItem(id = "s3", title = "Tum Hi Ho", artist = "Arijit")
+        val initial = listOf(a, b, c)
+
+        // Delete middle item (index 1)
+        val (afterDelete, removed) = SongRecognizerManager.removeHistoryItemFromList(initial, "s2")
+        assertNotNull(removed)
+        assertEquals(1, removed!!.first)
+        assertEquals("s2", removed.second.id)
+        assertEquals(listOf("s1", "s3"), afterDelete.map { it.id })
+
+        // Undo restores exact middle index (index 1) without duplicating
+        val restored = SongRecognizerManager.restoreHistoryItemsToList(afterDelete, listOf(removed))
+        assertEquals(listOf("s1", "s2", "s3"), restored.map { it.id })
+
+        // Bulk clear & full undo restore preserves exact order
+        val bulkEntries = initial.mapIndexed { idx, item -> idx to item }
+        val restoredAll = SongRecognizerManager.restoreHistoryItemsToList(emptyList(), bulkEntries)
+        assertEquals(listOf("s1", "s2", "s3"), restoredAll.map { it.id })
+    }
 }

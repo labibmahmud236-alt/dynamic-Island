@@ -105,6 +105,27 @@ class OnlineMusicManager @Inject constructor(
 
     init {
         loadPersistedLibrary()
+        // Silently pre-warm YouTube visitorData so the very first track tap starts ~400ms faster
+        scope.launch { runCatching { YtMusicClient.getVisitorData() } }
+    }
+
+    /**
+     * Silently pre-resolves a track's direct/HLS audio stream URL into [YtMusicClient]'s in-memory
+     * cache so tapping Play (e.g. right after Song & Gojol Finder detects a match) starts instantly.
+     */
+    fun prewarmTrackStream(videoId: String) {
+        if (videoId.isBlank() || videoId.startsWith("pending:") || videoId.startsWith("local:")) return
+        val quality = _state.value.qualityPref
+        scope.launch {
+            runCatching {
+                YtMusicClient.resolveAudioStream(
+                    context = context,
+                    videoId = videoId,
+                    qualityPref = quality,
+                    forceRefresh = false
+                )
+            }
+        }
     }
 
     fun isSessionActive(): Boolean = _state.value.currentTrack != null
@@ -495,14 +516,27 @@ class OnlineMusicManager @Inject constructor(
             replenishAutoRadio(track.videoId)
         }
 
-        // Proactively warm-resolve the next pending Spotify/external track so pressing Next is instant
+        // Proactively warm-resolve the next track (both pending external tracks & stream URL) so Next is instant
         val nextTrack = queue.getOrNull(index + 1)
-        if (nextTrack != null && nextTrack.isPendingResolve) {
+        if (nextTrack != null && !nextTrack.isLocalMedia) {
             scope.launch {
                 runCatching {
-                    val resolved = YtMusicClient.resolvePlayableTrack(nextTrack)
-                    if (!resolved.isPendingResolve) {
-                        onPendingTrackResolved(nextTrack.videoId, resolved)
+                    val readyNext = if (nextTrack.isPendingResolve) {
+                        val resolved = YtMusicClient.resolvePlayableTrack(nextTrack)
+                        if (!resolved.isPendingResolve) {
+                            onPendingTrackResolved(nextTrack.videoId, resolved)
+                        }
+                        resolved
+                    } else {
+                        nextTrack
+                    }
+                    if (!readyNext.isPendingResolve) {
+                        YtMusicClient.resolveAudioStream(
+                            context = context,
+                            videoId = readyNext.videoId,
+                            qualityPref = _state.value.qualityPref,
+                            forceRefresh = false
+                        )
                     }
                 }
             }

@@ -134,6 +134,17 @@ enum class SongFinderPhase {
     ERROR
 }
 
+data class DeletedHistorySnapshot(
+    val entries: List<Pair<Int, RecognizedSongItem>>,
+    val previousCurrentResult: RecognizedSongItem?,
+    val isBulkClear: Boolean = false
+) {
+    val primaryTitle: String
+        get() = entries.firstOrNull()?.second?.title.orEmpty()
+    val deletedCount: Int
+        get() = entries.size
+}
+
 data class SongFinderUiState(
     val phase: SongFinderPhase = SongFinderPhase.IDLE,
     val captureSource: SongCaptureSource = SongCaptureSource.MIC_AND_SPEAKER,
@@ -152,6 +163,7 @@ data class SongFinderUiState(
     val currentResult: RecognizedSongItem? = null,
     val alternateTracks: List<MusicTrack> = emptyList(),
     val isResolvingYoutube: Boolean = false,
+    val resolvingPlayItemId: String? = null,
     val isSearchingLyrics: Boolean = false,
     val lyricsResults: List<MusicTrack> = emptyList(),
     val history: List<RecognizedSongItem> = emptyList(),
@@ -299,6 +311,86 @@ class SongRecognizerManager @Inject constructor(
 
     fun clearHistory() {
         _state.update { it.copy(history = emptyList()) }
+        persistHistoryAsync()
+    }
+
+    /**
+     * Deletes a single saved detection from history and returns a [DeletedHistorySnapshot]
+     * so the UI can show a Chrome-style Undo banner that restores the item to its exact position.
+     */
+    fun deleteHistoryItem(itemId: String): DeletedHistorySnapshot? {
+        val current = _state.value
+        val idx = current.history.indexOfFirst { it.id == itemId }
+        if (idx < 0) return null
+        val removed = current.history[idx]
+        val updatedHistory = removeHistoryItemFromList(current.history, itemId).first
+        val updatedCurrentResult = if (current.currentResult?.id == itemId) {
+            updatedHistory.firstOrNull()
+        } else {
+            current.currentResult
+        }
+        val updatedPhase = if (updatedCurrentResult == null && current.phase == SongFinderPhase.FOUND) {
+            SongFinderPhase.IDLE
+        } else {
+            current.phase
+        }
+        _state.update {
+            it.copy(
+                history = updatedHistory,
+                currentResult = updatedCurrentResult,
+                alternateTracks = if (it.currentResult?.id == itemId) emptyList() else it.alternateTracks,
+                phase = updatedPhase
+            )
+        }
+        persistHistoryAsync()
+        return DeletedHistorySnapshot(
+            entries = listOf(idx to removed),
+            previousCurrentResult = current.currentResult,
+            isBulkClear = false
+        )
+    }
+
+    /**
+     * Clears the entire saved detection history and returns an undoable snapshot.
+     */
+    fun clearHistoryWithUndo(): DeletedHistorySnapshot? {
+        val current = _state.value
+        if (current.history.isEmpty()) return null
+        val snapshot = DeletedHistorySnapshot(
+            entries = current.history.mapIndexed { idx, item -> idx to item },
+            previousCurrentResult = current.currentResult,
+            isBulkClear = true
+        )
+        _state.update {
+            it.copy(
+                history = emptyList(),
+                currentResult = null,
+                alternateTracks = emptyList(),
+                phase = if (it.phase == SongFinderPhase.FOUND) SongFinderPhase.IDLE else it.phase
+            )
+        }
+        persistHistoryAsync()
+        return snapshot
+    }
+
+    /**
+     * Restores previously deleted history item(s) right back into their original index positions.
+     */
+    fun restoreDeletedHistory(snapshot: DeletedHistorySnapshot) {
+        if (snapshot.entries.isEmpty()) return
+        _state.update { st ->
+            val restoredList = restoreHistoryItemsToList(st.history, snapshot.entries).take(30)
+            val restoredCurrent = snapshot.previousCurrentResult ?: st.currentResult ?: restoredList.firstOrNull()
+            st.copy(
+                history = restoredList,
+                currentResult = restoredCurrent,
+                phase = if (restoredCurrent != null && st.phase == SongFinderPhase.IDLE) {
+                    SongFinderPhase.FOUND
+                } else {
+                    st.phase
+                }
+            )
+        }
         persistHistoryAsync()
     }
 
@@ -1186,6 +1278,9 @@ class SongRecognizerManager @Inject constructor(
                     matchedByHum = true
                 )
                 addHistoryItem(item)
+                if (item.youtubeVideoId.isNotBlank()) {
+                    onlineMusicManager.prewarmTrackStream(item.youtubeVideoId)
+                }
                 triggerMatchHaptic()
                 _state.update {
                     it.copy(
@@ -1264,6 +1359,9 @@ class SongRecognizerManager @Inject constructor(
                         matchedByLyrics = true
                     )
                     addHistoryItem(item)
+                    if (item.youtubeVideoId.isNotBlank()) {
+                        onlineMusicManager.prewarmTrackStream(item.youtubeVideoId)
+                    }
                     _state.update {
                         it.copy(
                             phase = SongFinderPhase.FOUND,
@@ -1311,31 +1409,39 @@ class SongRecognizerManager @Inject constructor(
         }
         if (item.youtubeVideoId.isBlank()) {
             scope.launch { resolvePlayableYouTubeMatches(item) }
+        } else {
+            onlineMusicManager.prewarmTrackStream(item.youtubeVideoId)
         }
     }
 
     fun playRecognizedItem(item: RecognizedSongItem) {
         val track = item.toPlayableMusicTrack()
         if (track != null) {
+            _state.update { it.copy(resolvingPlayItemId = null) }
             onlineMusicManager.playTrack(track)
-            _state.update { it.copy(actionMessage = "Playing: ${track.title}") }
         } else {
+            _state.update { it.copy(resolvingPlayItemId = item.id) }
             scope.launch {
-                val enriched = resolvePlayableYouTubeMatches(item)
-                val ready = enriched.toPlayableMusicTrack()
-                if (ready != null) {
-                    onlineMusicManager.playTrack(ready)
-                    _state.update { it.copy(actionMessage = "Playing: ${ready.title}") }
-                } else {
-                    _state.update { it.copy(actionMessage = "Could not locate playable stream on YouTube Music.") }
+                try {
+                    val enriched = resolvePlayableYouTubeMatches(item)
+                    val ready = enriched.toPlayableMusicTrack()
+                    if (ready != null) {
+                        onlineMusicManager.playTrack(ready)
+                    } else {
+                        _state.update { it.copy(actionMessage = "Could not locate playable stream on YouTube Music.") }
+                    }
+                } finally {
+                    _state.update { st ->
+                        if (st.resolvingPlayItemId == item.id) st.copy(resolvingPlayItemId = null) else st
+                    }
                 }
             }
         }
     }
 
     fun playMusicTrack(track: MusicTrack) {
+        _state.update { it.copy(resolvingPlayItemId = null) }
         onlineMusicManager.playTrack(track)
-        _state.update { it.copy(actionMessage = "Playing: ${track.title}") }
     }
 
     fun downloadAsMp3(item: RecognizedSongItem) {
@@ -1402,6 +1508,9 @@ class SongRecognizerManager @Inject constructor(
             base
         }
         addHistoryItem(enriched)
+        if (enriched.youtubeVideoId.isNotBlank()) {
+            onlineMusicManager.prewarmTrackStream(enriched.youtubeVideoId)
+        }
         _state.update { st ->
             st.copy(
                 currentResult = if (st.currentResult?.id == base.id) enriched else st.currentResult,
@@ -1681,6 +1790,40 @@ class SongRecognizerManager @Inject constructor(
         val PASS_CHECKPOINT_SECONDS: FloatArray = floatArrayOf(
             2.8f, 5.2f, 8.2f, 11.5f, 15.2f, 19.2f, 23.5f, 27.8f
         )
+
+        /**
+         * Pure helper removing a history item by [itemId] and returning `(updatedList, index to removedItem)`.
+         */
+        internal fun removeHistoryItemFromList(
+            history: List<RecognizedSongItem>,
+            itemId: String
+        ): Pair<List<RecognizedSongItem>, Pair<Int, RecognizedSongItem>?> {
+            val idx = history.indexOfFirst { it.id == itemId }
+            if (idx < 0) return history to null
+            val removed = history[idx]
+            val mutable = history.toMutableList()
+            mutable.removeAt(idx)
+            return mutable to (idx to removed)
+        }
+
+        /**
+         * Pure helper restoring deleted `(originalIndex, item)` pairs back into their exact positions
+         * without creating duplicate IDs.
+         */
+        internal fun restoreHistoryItemsToList(
+            current: List<RecognizedSongItem>,
+            deletedEntries: List<Pair<Int, RecognizedSongItem>>
+        ): List<RecognizedSongItem> {
+            val mutable = current.toMutableList()
+            deletedEntries
+                .sortedBy { it.first }
+                .forEach { (origIdx, item) ->
+                    mutable.removeAll { it.id == item.id }
+                    val insertAt = origIdx.coerceIn(0, mutable.size)
+                    mutable.add(insertAt, item)
+                }
+            return mutable
+        }
 
         /**
          * Returns true when any active output audio device routes media privately into headphones /

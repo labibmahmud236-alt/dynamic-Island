@@ -7,18 +7,28 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +38,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +52,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -48,12 +60,13 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -62,6 +75,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,8 +100,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +114,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.island.dynamic.R
@@ -101,6 +122,7 @@ import com.island.dynamic.domain.model.HubOverlayAction
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.tools.hub.ToolHubManager
 import com.island.dynamic.tools.music.ArtworkCache
+import com.island.dynamic.tools.music.DeletedHistorySnapshot
 import com.island.dynamic.tools.music.MusicFormatUtils
 import com.island.dynamic.tools.music.RecognizedSongItem
 import com.island.dynamic.tools.music.SongFinderPhase
@@ -115,6 +137,7 @@ import com.island.dynamic.ui.hub.hasRuntimePermission
 import com.island.dynamic.ui.hub.launchOverlayHubAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 2-Page Song & Gojol Finder inside the Dynamic Island Tool-Hub:
@@ -154,6 +177,9 @@ fun SongFinderTab(
         (System.currentTimeMillis() - (state.currentResult?.detectedAtMs ?: 0L)) in 0L..12_000L
     var activePage by rememberSaveable { mutableIntStateOf(if (isFreshRecentMatch) 1 else 0) } // 0 = Detect, 1 = Results
     var lastNavigatedNonce by rememberSaveable { mutableLongStateOf(state.lastDetectionNonce) }
+    var revealedHistoryId by remember { mutableStateOf<String?>(null) }
+    var undoSnapshot by remember { mutableStateOf<DeletedHistorySnapshot?>(null) }
+    var undoNonce by remember { mutableLongStateOf(0L) }
     var lyricsQuery by remember { mutableStateOf("") }
     var pendingPermAction by remember { mutableIntStateOf(0) } // 0=none, 1=autoAcoustic, 2=voice, 3=phoneInternal, 4=humTune
     var pendingLyricsFocus by remember { mutableStateOf(false) }
@@ -296,10 +322,35 @@ fun SongFinderTab(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    val triggerDeleteHistoryItem: (String) -> Unit = { itemId ->
+        if (revealedHistoryId == itemId) revealedHistoryId = null
+        recognizer.deleteHistoryItem(itemId)?.let { snap ->
+            undoSnapshot = snap
+            undoNonce += 1L
+        }
+    }
+
+    val triggerClearHistoryWithUndo: () -> Unit = {
+        revealedHistoryId = null
+        recognizer.clearHistoryWithUndo()?.let { snap ->
+            undoSnapshot = snap
+            undoNonce += 1L
+        }
+    }
+
+    // Auto-dismiss Chrome-style Undo popup after 7 seconds
+    LaunchedEffect(undoNonce) {
+        if (undoSnapshot != null) {
+            delay(UNDO_BANNER_DURATION_MS)
+            undoSnapshot = null
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
         CrestActionHeader(
             title = stringResource(R.string.song_finder_title),
             subtitle = when {
@@ -833,16 +884,20 @@ fun SongFinderTab(
                     val isThisTrackCurrent = activeResult.youtubeVideoId.isNotBlank() &&
                         musicState.currentTrack?.videoId == activeResult.youtubeVideoId
                     val isThisTrackPlaying = isThisTrackCurrent && musicState.isPlaying
+                    val isThisTrackLoading = (state.resolvingPlayItemId == activeResult.id) ||
+                        (isThisTrackCurrent && !musicState.isPlaying && (musicState.isBuffering || musicState.isResolvingStream))
 
                     RecognizedResultCard(
                         item = activeResult,
                         isResolvingYoutube = state.isResolvingYoutube && state.currentResult?.id == activeResult.id,
                         isCurrentlyPlaying = isThisTrackPlaying,
-                        onPlayToggle = {
-                            if (isThisTrackCurrent) {
-                                musicManager.togglePlayPause()
-                            } else {
-                                recognizer.playRecognizedItem(activeResult)
+                        isCurrentlyLoading = isThisTrackLoading,
+                        onPlayOrStop = {
+                            when {
+                                isThisTrackPlaying -> musicManager.pause()
+                                isThisTrackLoading -> musicManager.stopAndDismiss()
+                                isThisTrackCurrent && musicState.playbackError == null -> musicManager.play()
+                                else -> recognizer.playRecognizedItem(activeResult)
                             }
                         },
                         onOpenPlayer = {
@@ -902,7 +957,10 @@ fun SongFinderTab(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 state.alternateTracks.take(4).forEach { track ->
-                                    val isPlayingThis = musicState.currentTrack?.videoId == track.videoId && musicState.isPlaying
+                                    val isCurAlt = musicState.currentTrack?.videoId == track.videoId
+                                    val isPlayingThis = isCurAlt && musicState.isPlaying
+                                    val isLoadingThis = isCurAlt && !musicState.isPlaying &&
+                                        (musicState.isBuffering || musicState.isResolvingStream)
                                     CompactTrackRow(
                                         title = track.title,
                                         subtitle = listOf(track.artist, MusicFormatUtils.formatMs(track.durationMs))
@@ -910,11 +968,13 @@ fun SongFinderTab(
                                             .joinToString(" • "),
                                         coverUrl = track.thumbnailUrl,
                                         isPlaying = isPlayingThis,
+                                        isLoading = isLoadingThis,
                                         onPlay = {
-                                            if (musicState.currentTrack?.videoId == track.videoId) {
-                                                musicManager.togglePlayPause()
-                                            } else {
-                                                recognizer.playMusicTrack(track)
+                                            when {
+                                                isPlayingThis -> musicManager.pause()
+                                                isLoadingThis -> musicManager.stopAndDismiss()
+                                                isCurAlt && musicState.playbackError == null -> musicManager.play()
+                                                else -> recognizer.playMusicTrack(track)
                                             }
                                         },
                                         onDownloadMp3 = { recognizer.downloadTrackAsMp3(track) }
@@ -985,7 +1045,7 @@ fun SongFinderTab(
                     }
                 }
 
-                // Full Saved Detection History
+                // Full Saved Detection History (supports right-to-left Swipe-to-Delete + Undo!)
                 if (state.history.isNotEmpty()) {
                     CrestCard(padding = PaddingValues(10.dp)) {
                         Column(
@@ -997,27 +1057,34 @@ fun SongFinderTab(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.History,
-                                        contentDescription = null,
-                                        tint = CrestTokens.TextMuted,
-                                        modifier = Modifier.size(15.dp)
-                                    )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = CrestTokens.TextMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.song_finder_recent_title),
+                                            color = CrestTokens.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                     Text(
-                                        text = stringResource(R.string.song_finder_recent_title),
-                                        color = CrestTokens.TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = stringResource(R.string.song_finder_swipe_delete_hint),
+                                        color = CrestTokens.TextMuted,
+                                        fontSize = 9.5.sp
                                     )
                                 }
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { recognizer.clearHistory() }
+                                        .clickable(onClick = triggerClearHistoryWithUndo)
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -1037,37 +1104,97 @@ fun SongFinderTab(
                             }
 
                             state.history.forEach { item ->
-                                val isPlayingThis = item.youtubeVideoId.isNotBlank() &&
-                                    musicState.currentTrack?.videoId == item.youtubeVideoId &&
-                                    musicState.isPlaying
-                                CompactTrackRow(
-                                    title = item.title,
-                                    subtitle = item.artist.ifBlank { item.album },
-                                    coverUrl = item.bestCoverUrl,
-                                    isPlaying = isPlayingThis,
-                                    onRowClick = {
-                                        recognizer.selectHistoryItem(item)
-                                        uiScope.launch { resultsScrollState.animateScrollTo(0) }
-                                    },
-                                    onPlay = {
-                                        if (item.youtubeVideoId.isNotBlank() &&
-                                            musicState.currentTrack?.videoId == item.youtubeVideoId
-                                        ) {
-                                            musicManager.togglePlayPause()
-                                        } else {
-                                            recognizer.playRecognizedItem(item)
-                                        }
-                                    },
-                                    onDownloadMp3 = { recognizer.downloadAsMp3(item) }
-                                )
+                                key(item.id) {
+                                    val isCurItem = item.youtubeVideoId.isNotBlank() &&
+                                        musicState.currentTrack?.videoId == item.youtubeVideoId
+                                    val isPlayingThis = isCurItem && musicState.isPlaying
+                                    val isLoadingThis = (state.resolvingPlayItemId == item.id) ||
+                                        (isCurItem && !musicState.isPlaying && (musicState.isBuffering || musicState.isResolvingStream))
+                                    val isRevealed = revealedHistoryId == item.id
+
+                                    SwipeToDeleteHistoryItem(
+                                        itemId = item.id,
+                                        isRevealed = isRevealed,
+                                        onRevealChanged = { open ->
+                                            revealedHistoryId = if (open) {
+                                                item.id
+                                            } else if (revealedHistoryId == item.id) {
+                                                null
+                                            } else {
+                                                revealedHistoryId
+                                            }
+                                        },
+                                        onDelete = { triggerDeleteHistoryItem(item.id) }
+                                    ) {
+                                        CompactTrackRow(
+                                            title = item.title,
+                                            subtitle = item.artist.ifBlank { item.album },
+                                            coverUrl = item.bestCoverUrl,
+                                            isPlaying = isPlayingThis,
+                                            isLoading = isLoadingThis,
+                                            onRowClick = {
+                                                if (isRevealed) {
+                                                    revealedHistoryId = null
+                                                } else {
+                                                    revealedHistoryId = null
+                                                    recognizer.selectHistoryItem(item)
+                                                    uiScope.launch { resultsScrollState.animateScrollTo(0) }
+                                                }
+                                            },
+                                            onPlay = {
+                                                revealedHistoryId = null
+                                                when {
+                                                    isPlayingThis -> musicManager.pause()
+                                                    isLoadingThis -> musicManager.stopAndDismiss()
+                                                    isCurItem && musicState.playbackError == null -> musicManager.play()
+                                                    else -> recognizer.playRecognizedItem(item)
+                                                }
+                                            },
+                                            onDownloadMp3 = {
+                                                revealedHistoryId = null
+                                                recognizer.downloadAsMp3(item)
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                if (undoSnapshot != null) {
+                    Spacer(Modifier.height(54.dp))
+                }
+            }
+        }
+        }
+
+        // Chrome-style Floating Undo Popup Bar anchored cleanly at the bottom of the Hub
+        AnimatedVisibility(
+            visible = undoSnapshot != null,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(180)),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 4.dp)
+        ) {
+            undoSnapshot?.let { snap ->
+                UndoDeleteBanner(
+                    snapshot = snap,
+                    nonce = undoNonce,
+                    durationMs = UNDO_BANNER_DURATION_MS,
+                    onUndo = {
+                        recognizer.restoreDeletedHistory(snap)
+                        undoSnapshot = null
+                    },
+                    onDismiss = { undoSnapshot = null }
+                )
             }
         }
     }
 }
+
+private const val UNDO_BANNER_DURATION_MS = 7_000L
 
 @Composable
 private fun HumPitchRibbon(
@@ -1245,38 +1372,73 @@ private fun RecognizedResultCard(
     item: RecognizedSongItem,
     isResolvingYoutube: Boolean,
     isCurrentlyPlaying: Boolean,
-    onPlayToggle: () -> Unit,
+    isCurrentlyLoading: Boolean,
+    onPlayOrStop: () -> Unit,
     onOpenPlayer: () -> Unit,
     onDownloadMp3: () -> Unit,
     onDownloadVideo: () -> Unit
 ) {
     val palette = LocalCrestPalette.current
+    val stopAccent = Color(0xFFDC2626)
     CrestCard(padding = PaddingValues(12.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Match Confirmed Badge
+            // Match Confirmed Badge + Live Playing Indicator
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = palette.toggleGreen,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = when {
-                        item.matchedByHum -> stringResource(R.string.song_finder_match_hum_badge)
-                        item.matchedByLyrics -> stringResource(R.string.song_finder_match_lyrics_badge)
-                        else -> stringResource(R.string.song_finder_match_detected_badge)
-                    },
-                    color = palette.toggleGreen,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = palette.toggleGreen,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = when {
+                            item.matchedByHum -> stringResource(R.string.song_finder_match_hum_badge)
+                            item.matchedByLyrics -> stringResource(R.string.song_finder_match_lyrics_badge)
+                            else -> stringResource(R.string.song_finder_match_detected_badge)
+                        },
+                        color = palette.toggleGreen,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isCurrentlyPlaying) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.toggleGreen.copy(alpha = 0.16f))
+                            .border(1.dp, palette.toggleGreen.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = palette.toggleGreen,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.song_finder_playing_now),
+                            color = palette.toggleGreen,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             Row(
@@ -1339,38 +1501,55 @@ private fun RecognizedResultCard(
                 }
             }
 
-            // Instant 1-Tap Actions: Play Online, Download MP3, Download Video
+            // Instant 1-Tap Actions: Play / Starting / Stop, Download MP3, Download Video
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val playBtnBg = when {
+                    isCurrentlyPlaying -> stopAccent
+                    else -> palette.activePillBg
+                }
+                val playBtnFg = when {
+                    isCurrentlyPlaying -> Color.White
+                    else -> palette.activePillFg
+                }
                 Row(
                     modifier = Modifier
-                        .weight(1.25f)
+                        .weight(1.3f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(palette.activePillBg)
-                        .clickable(enabled = !isResolvingYoutube, onClick = onPlayToggle)
+                        .background(playBtnBg)
+                        .clickable(enabled = !isResolvingYoutube, onClick = onPlayOrStop)
                         .padding(vertical = 8.dp, horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = if (isCurrentlyPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = palette.activePillFg,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    if (isCurrentlyLoading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = playBtnFg,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isCurrentlyPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = playBtnFg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (isCurrentlyPlaying) {
-                            stringResource(R.string.song_finder_pause_btn)
-                        } else {
-                            stringResource(R.string.song_finder_play_btn)
+                        text = when {
+                            isCurrentlyLoading -> stringResource(R.string.song_finder_starting_btn)
+                            isCurrentlyPlaying -> stringResource(R.string.song_finder_stop_btn)
+                            else -> stringResource(R.string.song_finder_play_btn)
                         },
-                        color = palette.activePillFg,
+                        color = playBtnFg,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1462,21 +1641,294 @@ private fun RecognizedResultCard(
     }
 }
 
+/**
+ * Phone-dialer style two-stage Right-to-Left swipe container for Saved History items:
+ * - **Gentle swipe left:** Snaps open to reveal a crisp crimson **Delete** button right beside the item.
+ * - **Deep / fast swipe left (>50% width):** Gives tactile haptic feedback and deletes the item immediately.
+ */
+@Composable
+private fun SwipeToDeleteHistoryItem(
+    itemId: String,
+    isRevealed: Boolean,
+    onRevealChanged: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val revealWidthPx = remember(density) { with(density) { 86.dp.toPx() } }
+    val offsetX = remember(itemId) { Animatable(0f) }
+    var rowWidthPx by remember(itemId) { mutableFloatStateOf(0f) }
+    var crossedDeepThreshold by remember(itemId) { mutableStateOf(false) }
+    var lastDragDelta by remember(itemId) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isRevealed) {
+        val target = if (isRevealed) -revealWidthPx else 0f
+        if (kotlin.math.abs(offsetX.value - target) > 1f) {
+            offsetX.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val swipedPx = (-offsetX.value).coerceAtLeast(0f)
+    val deepThresholdPx = (rowWidthPx * 0.50f).coerceAtLeast(revealWidthPx * 1.65f)
+    val inDeepZone = rowWidthPx > 0f && swipedPx >= deepThresholdPx
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .onSizeChanged { rowWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+    ) {
+        // Revealed Red Delete Tray (drawn ONLY while sliding left so zero red bleed at rest!)
+        if (swipedPx > 1f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(if (inDeepZone) Color(0xFFEF4444) else Color(0xFFDC2626))
+                    .clickable {
+                        scope.launch {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val exitTarget = -rowWidthPx.coerceAtLeast(revealWidthPx)
+                            offsetX.animateTo(exitTarget, tween(150))
+                            onDelete()
+                        }
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(if (inDeepZone) 18.dp else 16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.song_finder_delete_btn),
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Foreground sliding row (vertical scrolling passes cleanly through!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .pointerInput(itemId, rowWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            crossedDeepThreshold = false
+                            lastDragDelta = 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            lastDragDelta = dragAmount
+                            val maxDrag = rowWidthPx.coerceAtLeast(revealWidthPx * 2f)
+                            val next = (offsetX.value + dragAmount).coerceIn(-maxDrag, 0f)
+                            scope.launch { offsetX.snapTo(next) }
+                            val nowDeep = (-next) >= deepThresholdPx
+                            if (nowDeep && !crossedDeepThreshold) {
+                                crossedDeepThreshold = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            } else if (!nowDeep && crossedDeepThreshold) {
+                                crossedDeepThreshold = false
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                val target = if (isRevealed) -revealWidthPx else 0f
+                                offsetX.animateTo(target, spring(stiffness = Spring.StiffnessMediumLow))
+                            }
+                        },
+                        onDragEnd = {
+                            val finalSwiped = -offsetX.value
+                            val shouldDeleteNow = finalSwiped >= deepThresholdPx ||
+                                (finalSwiped >= revealWidthPx * 1.32f && lastDragDelta < -18f)
+                            val shouldRevealButton = finalSwiped >= revealWidthPx * 0.42f
+                            scope.launch {
+                                when {
+                                    shouldDeleteNow -> {
+                                        if (!crossedDeepThreshold) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        val exitTarget = -rowWidthPx.coerceAtLeast(revealWidthPx * 2f)
+                                        offsetX.animateTo(exitTarget, tween(160))
+                                        onDelete()
+                                    }
+                                    shouldRevealButton -> {
+                                        onRevealChanged(true)
+                                        offsetX.animateTo(
+                                            -revealWidthPx,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    }
+                                    else -> {
+                                        onRevealChanged(false)
+                                        offsetX.animateTo(
+                                            0f,
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * Chrome-style floating Undo popup bar displayed for 7 seconds at the bottom of the Dynamic Island Hub
+ * whenever any saved song or gojol is deleted, with an animated countdown strip.
+ */
+@Composable
+private fun UndoDeleteBanner(
+    snapshot: DeletedHistorySnapshot,
+    nonce: Long,
+    durationMs: Long,
+    onUndo: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalCrestPalette.current
+    val progress = remember(nonce) { Animatable(1f) }
+    LaunchedEffect(nonce) {
+        progress.snapTo(1f)
+        progress.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = durationMs.toInt(), easing = LinearEasing)
+        )
+    }
+
+    val message = if (snapshot.isBulkClear) {
+        stringResource(R.string.song_finder_cleared_all, snapshot.deletedCount)
+    } else {
+        stringResource(R.string.song_finder_deleted_item, snapshot.primaryTitle.ifBlank { "Track" })
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xF21A1D21))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 11.dp, end = 8.dp, top = 8.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Delete,
+                contentDescription = null,
+                tint = Color(0xFFF87171),
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = message,
+                color = Color.White,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.activePillBg)
+                    .clickable(onClick = onUndo)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Undo,
+                    contentDescription = null,
+                    tint = palette.activePillFg,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = stringResource(R.string.song_finder_undo_btn),
+                    color = palette.activePillFg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.60f),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable(onClick = onDismiss)
+            )
+        }
+        // Smooth 7-second countdown bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(Color.White.copy(alpha = 0.10f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                    .height(2.5.dp)
+                    .background(palette.activePillBg)
+            )
+        }
+    }
+}
+
 @Composable
 private fun CompactTrackRow(
     title: String,
     subtitle: String,
     coverUrl: String,
     isPlaying: Boolean,
+    isLoading: Boolean = false,
     onRowClick: (() -> Unit)? = null,
     onPlay: () -> Unit,
     onDownloadMp3: () -> Unit
 ) {
     val palette = LocalCrestPalette.current
+    val stopAccent = Color(0xFFDC2626)
     val baseModifier = Modifier
         .fillMaxWidth()
         .clip(RoundedCornerShape(10.dp))
-        .background(CrestTokens.CardElevated.copy(alpha = 0.72f))
+        .background(CrestTokens.CardElevated)
+        .then(
+            if (isPlaying) {
+                Modifier.border(1.dp, palette.toggleGreen.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            } else {
+                Modifier
+            }
+        )
     val rowModifier = if (onRowClick != null) {
         baseModifier.clickable(onClick = onRowClick)
     } else {
@@ -1491,17 +1943,27 @@ private fun CompactTrackRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                color = CrestTokens.TextPrimary,
+                color = if (isPlaying) palette.toggleGreen else CrestTokens.TextPrimary,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (subtitle.isNotBlank()) {
+            val statusSub = when {
+                isLoading -> stringResource(R.string.song_finder_starting_btn)
+                isPlaying -> stringResource(R.string.song_finder_playing_now)
+                else -> subtitle
+            }
+            if (statusSub.isNotBlank()) {
                 Text(
-                    text = subtitle,
-                    color = CrestTokens.TextMuted,
+                    text = statusSub,
+                    color = when {
+                        isPlaying -> palette.toggleGreen
+                        isLoading -> palette.activePillBg
+                        else -> CrestTokens.TextMuted
+                    },
                     fontSize = 10.5.sp,
+                    fontWeight = if (isPlaying || isLoading) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1511,16 +1973,24 @@ private fun CompactTrackRow(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(palette.activePillBg)
+                .background(if (isPlaying) stopAccent else palette.activePillBg)
                 .clickable(onClick = onPlay),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = palette.activePillFg,
-                modifier = Modifier.size(16.dp)
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = palette.activePillFg,
+                    modifier = Modifier.size(14.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = if (isPlaying) Color.White else palette.activePillFg,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
         Box(
             modifier = Modifier

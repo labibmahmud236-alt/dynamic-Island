@@ -140,10 +140,11 @@ class ChunkedRangeHttpDataSource(
         closeCurrentChunk()
         if (totalLength > 0L && currentPosition >= totalLength) return
 
+        val baseChunk = if (currentPosition == 0L) minOf(INITIAL_CHUNK_SIZE, chunkSizeBytes) else chunkSizeBytes
         val desiredSpan = if (bytesRemainingToDeliver != C.LENGTH_UNSET.toLong()) {
-            minOf(chunkSizeBytes, bytesRemainingToDeliver)
+            minOf(baseChunk, bytesRemainingToDeliver)
         } else {
-            chunkSizeBytes
+            baseChunk
         }
         val chunkEnd = if (totalLength > 0L) {
             minOf(currentPosition + desiredSpan - 1L, totalLength - 1L)
@@ -256,6 +257,7 @@ class ChunkedRangeHttpDataSource(
     }
 
     companion object {
+        const val INITIAL_CHUNK_SIZE: Long = 192L * 1024L
         const val DEFAULT_CHUNK_SIZE: Long = 512L * 1024L
 
         internal fun parseTotalFromContentRange(header: String?): Long {

@@ -179,6 +179,14 @@
     <string name="song_finder_fetching_stream">Finding playable stream &amp; download link…</string>
     <string name="song_finder_play_btn">Play</string>
     <string name="song_finder_pause_btn">Pause</string>
+    <string name="song_finder_stop_btn">Stop</string>
+    <string name="song_finder_starting_btn">Starting…</string>
+    <string name="song_finder_playing_now">Playing now</string>
+    <string name="song_finder_delete_btn">Delete</string>
+    <string name="song_finder_swipe_delete_hint">Swipe left to delete</string>
+    <string name="song_finder_deleted_item">Deleted \"%1$s\"</string>
+    <string name="song_finder_cleared_all">Cleared %1$d saved items</string>
+    <string name="song_finder_undo_btn">Undo</string>
     <string name="song_finder_mp3_btn">MP3</string>
     <string name="song_finder_video_btn">Video</string>
     <string name="song_finder_open_music_player">Open in Full Island Music Player</string>

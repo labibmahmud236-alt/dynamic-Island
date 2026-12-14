@@ -103,7 +103,8 @@ data class StreamResolution(
     val clientUsed: String,
     val durationMs: Long,
     val expiresAtMs: Long,
-    val contentLength: Long = -1L
+    val contentLength: Long = -1L,
+    val isHls: Boolean = false
 )
 
 @Serializable
