@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.19` (`versionCode = 20`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.20` (`versionCode = 21`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (44/44 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (45/45 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 37 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 38 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -97,7 +97,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 
 ### Tool Engines (`tools/`)
 - `tools/hub/ToolHubManager.kt` — Aggregates all Hub tool controllers (`SmallToolsEngine`, `ClipboardAndShelfController`, `AiAndUsageEngine`, `WeatherTranslateAgentsEngine`, `ConversionManager`, `OnlineMusicManager`, `CaptureAndRecorderManager`).
-- `tools/music/` — `YtMusicClient.kt`, `OnlineMusicManager.kt`, `OnlineMusicPlaybackService.kt`, `LocalMediaHelper.kt`, `ChunkedRangeHttpDataSource.kt`, `ArtworkCache.kt`, `MusicModels.kt`, `ShazamSignatureGenerator.kt`, `SongRecognizerManager.kt` (InnerTube YouTube Music streaming + local Audio & Video-as-Audio Dynamic Island playback + ExoPlayer + MediaSession + Shazam-style 16 kHz acoustic Song & Gojol recognizer).
+- `tools/music/` — `YtMusicClient.kt`, `OnlineMusicManager.kt`, `OnlineMusicPlaybackService.kt`, `LocalMediaHelper.kt`, `ChunkedRangeHttpDataSource.kt`, `ArtworkCache.kt`, `MusicModels.kt`, `ShazamSignatureGenerator.kt`, `HumMelodyMatcher.kt`, `SongRecognizerManager.kt` (InnerTube YouTube Music streaming + local Audio & Video-as-Audio Dynamic Island playback + ExoPlayer + MediaSession + 2-page unified Song & Gojol Finder with auto-hybrid phone/ambient capture, voice words & YIN/DTW/Gemini Hum-to-Search).
 - `tools/downloader/` — `VideoDownloadManager.kt`, `VideoDownloadService.kt`, `YoutubeDlEngineHolder.kt`, `MediaStoreSaver.kt`, `DownloaderModels.kt` (wraps `third_party/ytdlp-*`).
 - `tools/converter/` — `ConversionManager.kt`, `ConversionFormat.kt`, `DocumentCodecs.kt`, `DocumentStructure.kt`, `PdfAndOcrEngine.kt`, `ImageAndMediaCodecs.kt`, `MediaConverter.kt`, `FileActionsToolkit.kt` (offline doc/image/OCR/audio/video conversion with Bangla Unicode font support).
 - `tools/capture/MediaAndAudioControllers.kt` — Voice recorder, MediaProjection screen recorder & screenshot capture.
@@ -115,7 +115,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (37 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
+- `IslandCoreUnitTests.kt` (38 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue, downloader URL utils, small tools, Song Finder 30s sliding windows + YIN/DTW hum matcher + auto headphone routing, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---

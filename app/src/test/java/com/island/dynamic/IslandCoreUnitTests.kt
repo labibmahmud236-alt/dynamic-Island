@@ -47,6 +47,7 @@ import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1428,5 +1429,64 @@ class IslandCoreUnitTests {
                 accessibilityActive = true
             )
         )
+    }
+
+    @Test
+    fun `hum melody matcher estimates yin pitch accurately matches transposed melodies and detects headphone audio routes`() {
+        val sr = com.island.dynamic.tools.music.HumMelodyMatcher.SAMPLE_RATE_HZ
+
+        // 1. Verify YIN F0 pitch estimator accurately locks onto pure 440 Hz (A4) and 261.63 Hz (C4)
+        fun synthTone(freqHz: Double, samples: Int): ShortArray = ShortArray(samples) { i ->
+            (kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * i / sr) * 14000.0).toInt().toShort()
+        }
+        val estA4 = com.island.dynamic.tools.music.HumMelodyMatcher.estimatePitchYin(synthTone(440.0, 640), 0, 640, sr)
+        assertNotNull(estA4)
+        assertTrue("Expected ~440Hz, got ${estA4!!.freqHz}", kotlin.math.abs(estA4.freqHz - 440f) < 4f)
+        assertEquals("A4", estA4.noteName)
+
+        val estC4 = com.island.dynamic.tools.music.HumMelodyMatcher.estimatePitchYin(synthTone(261.63, 640), 0, 640, sr)
+        assertNotNull(estC4)
+        assertTrue("Expected ~261.6Hz, got ${estC4!!.freqHz}", kotlin.math.abs(estC4.freqHz - 261.63f) < 4f)
+        assertEquals("C4", estC4.noteName)
+
+        // 2. Verify key-invariant DTW melody matcher recognizes Hasbi Rabbi even transposed +5 semitones!
+        val hasbiIntervals = intArrayOf(0, 2, 1, 2, -2, -1, 1, -1, -2)
+        val transposedMidi = mutableListOf(65) // F4 instead of C4 (+5 semitones)
+        hasbiIntervals.forEach { d -> transposedMidi.add(transposedMidi.last() + d) }
+        val synthContour = com.island.dynamic.tools.music.MelodyContour(
+            midiNotes = transposedMidi,
+            noteNames = transposedMidi.map(com.island.dynamic.tools.music.HumMelodyMatcher::midiToNoteName),
+            semitoneIntervals = hasbiIntervals,
+            parsonsCode = "*RUUUDDUDD",
+            pitchedFrameRatio = 0.85f
+        )
+        val matched = com.island.dynamic.tools.music.HumMelodyMatcher.matchCuratedMelody(synthContour)
+        assertNotNull("Expected transposed Hasbi Rabbi melody to match", matched)
+        assertEquals("Hasbi Rabbi Jallallah", matched!!.title)
+
+        // 3. Verify WAV header encoding (RIFF + WAVE + 44 + 2*N bytes)
+        val wav = com.island.dynamic.tools.music.HumMelodyMatcher.encodePcm16kToWavBytes(ShortArray(100))
+        assertEquals(44 + 200, wav.size)
+        assertEquals("RIFF", String(wav.copyOfRange(0, 4), Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav.copyOfRange(8, 12), Charsets.US_ASCII))
+
+        // 4. Verify auto-hybrid headphone route detection
+        assertTrue(
+            com.island.dynamic.tools.music.SongRecognizerManager.isHeadphoneAudioRoute(
+                intArrayOf(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            )
+        )
+        assertFalse(
+            com.island.dynamic.tools.music.SongRecognizerManager.isHeadphoneAudioRoute(
+                intArrayOf(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+            )
+        )
+
+        // 5. Verify backward-compatible JSON deserialization for RecognizedSongItem without matchedByHum
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacyItemJson = """{"id":"shz_1","title":"Test Gojol","artist":"Artist"}"""
+        val decoded = codec.decodeFromString(com.island.dynamic.tools.music.RecognizedSongItem.serializer(), legacyItemJson)
+        assertFalse(decoded.matchedByHum)
+        assertFalse(decoded.matchedByLyrics)
     }
 }

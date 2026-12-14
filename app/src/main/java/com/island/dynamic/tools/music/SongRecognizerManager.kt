@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -28,6 +30,7 @@ import androidx.core.content.ContextCompat
 import com.island.dynamic.MainActivity
 import com.island.dynamic.R
 import com.island.dynamic.core.logging.CrashLogger
+import com.island.dynamic.data.local.security.SecureKeyStore
 import com.island.dynamic.data.repository.IslandStateCoordinator
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandPresentationMode
@@ -93,7 +96,8 @@ data class RecognizedSongItem(
     val youtubeDurationMs: Long = 0L,
     val youtubeThumbUrl: String = "",
     val detectedAtMs: Long = System.currentTimeMillis(),
-    val matchedByLyrics: Boolean = false
+    val matchedByLyrics: Boolean = false,
+    val matchedByHum: Boolean = false
 ) {
     val bestCoverUrl: String
         get() = coverUrl.ifBlank { youtubeThumbUrl }
@@ -123,6 +127,7 @@ enum class SongFinderPhase {
     IDLE,
     LISTENING,
     VOICE_LISTENING,
+    HUM_LISTENING,
     MATCHING,
     FOUND,
     NOT_FOUND,
@@ -137,8 +142,13 @@ data class SongFinderUiState(
     val elapsedSec: Int = 0,
     val maxSec: Int = SongRecognizerManager.MAX_LISTEN_SECONDS,
     val heardVoicePreview: String = "",
+    val currentMusicalNote: String = "",
+    val humPitchHistory: List<Float> = emptyList(),
+    val humCapturedNotesCount: Int = 0,
     val statusText: String = "",
     val errorText: String? = null,
+    val offerPhoneDirectFallback: Boolean = false,
+    val lastDetectionNonce: Long = 0L,
     val currentResult: RecognizedSongItem? = null,
     val alternateTracks: List<MusicTrack> = emptyList(),
     val isResolvingYoutube: Boolean = false,
@@ -169,12 +179,14 @@ class SongRecognizerManager @Inject constructor(
     private val coordinator: IslandStateCoordinator,
     private val onlineMusicManager: OnlineMusicManager,
     private val videoDownloadManager: VideoDownloadManager,
+    private val secureKeyStore: SecureKeyStore,
     private val crashLogger: CrashLogger,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val historyFile = File(context.filesDir, "song_finder_history.json")
+    private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
 
     private val _state = MutableStateFlow(SongFinderUiState())
     val state: StateFlow<SongFinderUiState> = _state.asStateFlow()
@@ -182,6 +194,9 @@ class SongRecognizerManager @Inject constructor(
     private var listenJob: Job? = null
     private var lyricsJob: Job? = null
     private var speechRecognizer: SpeechRecognizer? = null
+
+    @Volatile
+    private var humFinishRequested: Boolean = false
 
     init {
         loadHistory()
@@ -192,6 +207,21 @@ class SongRecognizerManager @Inject constructor(
             PackageManager.PERMISSION_GRANTED
 
     fun isInternalAudioSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+    fun isPhoneMusicActive(): Boolean = runCatching { audioManager?.isMusicActive == true }.getOrDefault(false)
+
+    /**
+     * Automatically prefers direct Android 10+ `AudioPlaybackCapture` when the phone is actively
+     * playing media through headphones / earbuds / Bluetooth (where the speaker mic cannot hear it).
+     * Otherwise starts non-AEC speaker+ambient capture instantaneously with zero system popup!
+     */
+    fun shouldPreferInternalAudioAuto(): Boolean {
+        if (!isInternalAudioSupported() || !isPhoneMusicActive()) return false
+        val outputs = runCatching {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.map { it.type }?.toIntArray()
+        }.getOrNull() ?: return false
+        return isHeadphoneAudioRoute(outputs)
+    }
 
     fun isVoiceRecognitionAvailable(): Boolean =
         runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
@@ -209,6 +239,7 @@ class SongRecognizerManager @Inject constructor(
         val phase = _state.value.phase
         if (phase == SongFinderPhase.LISTENING ||
             phase == SongFinderPhase.VOICE_LISTENING ||
+            phase == SongFinderPhase.HUM_LISTENING ||
             phase == SongFinderPhase.MATCHING
         ) {
             stopListening()
@@ -217,7 +248,14 @@ class SongRecognizerManager @Inject constructor(
         }
     }
 
+    fun finishHumEarly() {
+        if (_state.value.phase == SongFinderPhase.HUM_LISTENING) {
+            humFinishRequested = true
+        }
+    }
+
     fun stopListening() {
+        humFinishRequested = false
         listenJob?.cancel()
         listenJob = null
         teardownSpeechRecognizer()
@@ -226,6 +264,7 @@ class SongRecognizerManager @Inject constructor(
         _state.update { st ->
             if (st.phase == SongFinderPhase.LISTENING ||
                 st.phase == SongFinderPhase.VOICE_LISTENING ||
+                st.phase == SongFinderPhase.HUM_LISTENING ||
                 st.phase == SongFinderPhase.MATCHING
             ) {
                 st.copy(
@@ -234,6 +273,9 @@ class SongRecognizerManager @Inject constructor(
                     micLevel = 0f,
                     elapsedSec = 0,
                     heardVoicePreview = "",
+                    currentMusicalNote = "",
+                    humPitchHistory = emptyList(),
+                    humCapturedNotesCount = 0,
                     statusText = ""
                 )
             } else st
@@ -647,7 +689,9 @@ class SongRecognizerManager @Inject constructor(
                         currentResult = baseHit,
                         alternateTracks = emptyList(),
                         isResolvingYoutube = true,
-                        errorText = null
+                        errorText = null,
+                        offerPhoneDirectFallback = false,
+                        lastDetectionNonce = it.lastDetectionNonce + 1L
                     )
                 }
                 // If user minimized back to Facebook / TikTok while listening, pop open the result
@@ -670,18 +714,22 @@ class SongRecognizerManager @Inject constructor(
                 resolvePlayableYouTubeMatches(baseHit)
             } else {
                 val silenceDetected = overallPeakAbs < 40
+                val phonePlayingNow = isPhoneMusicActive()
+                val offerPhoneFallback = internalProjection == null && isInternalAudioSupported() && (silenceDetected || phonePlayingNow)
                 val notifTitle = when {
                     silenceDetected -> "No Audio Detected"
                     lastNetworkError != null -> "Recognition Failed"
                     else -> "Song Not Detected"
                 }
                 val errMsg = when {
+                    silenceDetected && phonePlayingNow ->
+                        "Could not hear the phone's audio clearly. Increase speaker volume or tap Direct Phone Audio below."
                     silenceDetected ->
-                        "No audio was detected within 30 seconds. Increase speaker volume or switch to Phone Audio mode for Facebook/TikTok."
+                        "No audio was detected within 30 seconds. Increase volume or move closer to the sound."
                     lastNetworkError != null ->
                         "Song recognition failed due to a network error ($lastNetworkError). Check your internet connection and try again."
                     else ->
-                        "Could not detect the playing song or gojol within 30 seconds. Try Phone Audio mode or tap Bangla Gojol Voice Match below."
+                        "Could not detect the playing song or gojol within 30 seconds. Try Voice or Hum/Tune Match below."
                 }
                 _state.update {
                     it.copy(
@@ -690,7 +738,8 @@ class SongRecognizerManager @Inject constructor(
                         micLevel = 0f,
                         elapsedSec = 0,
                         statusText = "",
-                        errorText = errMsg
+                        errorText = errMsg,
+                        offerPhoneDirectFallback = offerPhoneFallback
                     )
                 }
                 postSongFinderNotification(
@@ -751,8 +800,12 @@ class SongRecognizerManager @Inject constructor(
                 micLevel = 0f,
                 elapsedSec = 0,
                 heardVoicePreview = "",
+                currentMusicalNote = "",
+                humPitchHistory = emptyList(),
+                humCapturedNotesCount = 0,
                 statusText = "Listening to Bangla Gojol / Song vocals…",
                 errorText = null,
+                offerPhoneDirectFallback = false,
                 actionMessage = null
             )
         }
@@ -878,6 +931,304 @@ class SongRecognizerManager @Inject constructor(
     }
 
     /**
+     * Built-in Hum / Whistle / Tune ("সুর") Recognition Engine!
+     *
+     * Captures up to 10 seconds of humming/singing at 16 kHz, tracks live musical pitch (YIN F0)
+     * for real-time visual feedback, extracts a key-invariant semitone-interval melody contour
+     * + Parsons Code, and runs a 4-layer match pipeline:
+     *  1. Gemini 2.0 Flash Multimodal Audio Hum ID (when user has configured a Gemini key in Ask AI)
+     *  2. Shazam Discovery v5 acoustic pass (in case real music or strong vocals match directly)
+     *  3. On-Device Key-Invariant DTW Melody Matcher (curated Bangla Gojol, Nasheed & iconic songs)
+     *  4. Live Musipedia Parsons-Code Melody Contour Search
+     */
+    @SuppressLint("MissingPermission")
+    fun startHumMelodyRecognition() {
+        if (!hasMicPermission()) {
+            _state.update {
+                it.copy(
+                    phase = SongFinderPhase.ERROR,
+                    errorText = "Microphone permission is required to detect hummed tunes."
+                )
+            }
+            return
+        }
+        if (onlineMusicManager.state.value.isPlaying) {
+            onlineMusicManager.togglePlayPause()
+        }
+        coordinator.setHubKeyboardRequested(false)
+        teardownSpeechRecognizer()
+        listenJob?.cancel()
+        humFinishRequested = false
+        startMicForegroundKeepAlive()
+
+        val maxHumSeconds = 10
+        _state.update {
+            it.copy(
+                phase = SongFinderPhase.HUM_LISTENING,
+                isUsingInternalAudio = false,
+                micLevel = 0f,
+                elapsedSec = 0,
+                maxSec = maxHumSeconds,
+                heardVoicePreview = "",
+                currentMusicalNote = "",
+                humPitchHistory = emptyList(),
+                humCapturedNotesCount = 0,
+                statusText = "Hum, whistle, or sing the tune…",
+                errorText = null,
+                offerPhoneDirectFallback = false,
+                actionMessage = null
+            )
+        }
+
+        listenJob = scope.launch {
+            val sampleRate = HumMelodyMatcher.SAMPLE_RATE_HZ
+            val maxSamples = sampleRate * maxHumSeconds
+            val recorded = ShortArray(maxSamples)
+            var totalSamples = 0
+            var overallPeak = 0
+
+            val minBufBytes = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(4096)
+
+            val micSources = intArrayOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.CAMCORDER
+            )
+            var recorder: AudioRecord? = null
+            for (src in micSources) {
+                val cand = openAudioRecordSource(src, sampleRate, minBufBytes * 2)
+                if (cand != null && cand.state == AudioRecord.STATE_INITIALIZED) {
+                    recorder = cand
+                    break
+                }
+                runCatching { cand?.release() }
+            }
+
+            if (recorder == null) {
+                stopAudioCaptureService()
+                _state.update {
+                    it.copy(
+                        phase = SongFinderPhase.ERROR,
+                        micLevel = 0f,
+                        errorText = "Unable to open microphone for tune detection."
+                    )
+                }
+                return@launch
+            }
+
+            val livePitchPoints = ArrayDeque<Float>(36)
+            var distinctPitchChanges = 0
+            var lastLiveMidi = -1
+            var silentTrailingSamples = 0
+
+            try {
+                recorder.startRecording()
+                val chunk = ShortArray(800) // 50ms at 16 kHz
+                while (isActive && totalSamples < maxSamples && !humFinishRequested) {
+                    val read = recorder.read(chunk, 0, chunk.size)
+                    if (read <= 0) break
+                    val copyLen = minOf(read, maxSamples - totalSamples)
+                    System.arraycopy(chunk, 0, recorded, totalSamples, copyLen)
+                    totalSamples += copyLen
+
+                    var sumSq = 0.0
+                    var chunkPeak = 0
+                    for (i in 0 until copyLen) {
+                        val a = kotlin.math.abs(chunk[i].toInt())
+                        if (a > chunkPeak) chunkPeak = a
+                        val v = chunk[i].toDouble() / 32768.0
+                        sumSq += v * v
+                    }
+                    if (chunkPeak > overallPeak) overallPeak = chunkPeak
+                    val rms = sqrt(sumSq / copyLen.coerceAtLeast(1)).toFloat()
+                    val level = (rms * 7.5f).coerceIn(0f, 1f)
+
+                    val pitch = if (copyLen >= 512) {
+                        HumMelodyMatcher.estimatePitchYin(chunk, 0, copyLen, sampleRate)
+                    } else null
+
+                    if (pitch != null && pitch.confidence >= 0.65f) {
+                        silentTrailingSamples = 0
+                        if (pitch.midiNote != lastLiveMidi) {
+                            distinctPitchChanges++
+                            lastLiveMidi = pitch.midiNote
+                        }
+                        if (livePitchPoints.size >= 32) livePitchPoints.removeFirst()
+                        livePitchPoints.addLast(pitch.normalizedLevel)
+                    } else {
+                        silentTrailingSamples += copyLen
+                        if (livePitchPoints.size >= 32) livePitchPoints.removeFirst()
+                        livePitchPoints.addLast(0f)
+                    }
+
+                    val sec = (totalSamples / sampleRate).coerceAtMost(maxHumSeconds)
+                    _state.update {
+                        it.copy(
+                            micLevel = it.micLevel * 0.35f + level * 0.65f,
+                            elapsedSec = sec,
+                            currentMusicalNote = pitch?.noteName ?: it.currentMusicalNote,
+                            humPitchHistory = livePitchPoints.toList(),
+                            humCapturedNotesCount = distinctPitchChanges,
+                            statusText = if (distinctPitchChanges >= 4) {
+                                "Hearing tune (${pitch?.noteName ?: "♪"})…"
+                            } else {
+                                "Hum, whistle, or sing the tune…"
+                            }
+                        )
+                    }
+
+                    // Auto-finish smoothly if user hummed >= 4.5s with rich notes and then paused for 1.3s
+                    if (totalSamples >= (sampleRate * 4.5f).toInt() &&
+                        distinctPitchChanges >= 7 &&
+                        silentTrailingSamples >= (sampleRate * 1.3f).toInt()
+                    ) {
+                        break
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                crashLogger.logError("SongFinderHum", "Hum capture error", t)
+            } finally {
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+                stopAudioCaptureService()
+            }
+
+            if (!isActive) return@launch
+
+            if (totalSamples < sampleRate * 2 || overallPeak < 120) {
+                _state.update {
+                    it.copy(
+                        phase = SongFinderPhase.NOT_FOUND,
+                        micLevel = 0f,
+                        elapsedSec = 0,
+                        currentMusicalNote = "",
+                        humPitchHistory = emptyList(),
+                        statusText = "",
+                        errorText = "Too quiet to capture a tune. Hum or sing a little louder closer to the microphone."
+                    )
+                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    phase = SongFinderPhase.MATCHING,
+                    micLevel = 0f,
+                    statusText = "Analyzing hummed melody & contour…"
+                )
+            }
+
+            val pcm = recorded.copyOf(totalSamples)
+            val contour = HumMelodyMatcher.extractMelodyContour(pcm, sampleRate)
+            val geminiKey = runCatching { secureKeyStore.getAiApiKey("GEMINI") }.getOrDefault("")
+            val deviceUuid = UUID.randomUUID().toString().uppercase(Locale.US)
+
+            // Run multi-engine hum & melody matching in parallel where network is needed
+            val geminiDeferred = if (geminiKey.isNotBlank()) {
+                async(Dispatchers.IO) { HumMelodyMatcher.identifyHumWithGemini(pcm, geminiKey, contour) }
+            } else null
+            val shazamDeferred = async(Dispatchers.IO) {
+                recognizeSnapshot(pcm, deviceUuid, 77).getOrNull()
+            }
+            val curatedHit = HumMelodyMatcher.matchCuratedMelody(contour)
+            val musipediaDeferred = if (curatedHit == null && contour.parsonsCode.length >= 7) {
+                async(Dispatchers.IO) { HumMelodyMatcher.queryMusipediaByParsons(contour.parsonsCode) }
+            } else null
+
+            val shazamHit = shazamDeferred.await()
+            val geminiHit = geminiDeferred?.await()
+            val musipediaHit = musipediaDeferred?.await()
+
+            if (!isActive) return@launch
+
+            // Priority: exact Shazam match > Gemini multimodal audio hum > Curated DTW > Musipedia contour
+            if (shazamHit != null) {
+                val item = shazamHit.copy(matchedByHum = true)
+                triggerMatchHaptic()
+                _state.update {
+                    it.copy(
+                        phase = SongFinderPhase.FOUND,
+                        currentResult = item,
+                        alternateTracks = emptyList(),
+                        isResolvingYoutube = true,
+                        currentMusicalNote = "",
+                        humPitchHistory = emptyList(),
+                        statusText = "Tune matched!",
+                        errorText = null,
+                        lastDetectionNonce = it.lastDetectionNonce + 1L
+                    )
+                }
+                resolvePlayableYouTubeMatches(item)
+                return@launch
+            }
+
+            val bestMelody = geminiHit ?: curatedHit ?: musipediaHit
+            if (bestMelody != null) {
+                val res = YtMusicClient.search(bestMelody.searchQuery, MusicSearchFilter.ALL)
+                val tracks = res.getOrNull()?.tracks.orEmpty().take(8)
+                val top = tracks.firstOrNull()
+                val item = RecognizedSongItem(
+                    id = "hum_${top?.videoId ?: bestMelody.title.hashCode()}",
+                    title = top?.title ?: bestMelody.title,
+                    artist = top?.artist?.ifBlank { bestMelody.artist } ?: bestMelody.artist.ifBlank { bestMelody.source },
+                    album = top?.album.orEmpty(),
+                    coverUrl = top?.thumbnailUrl.orEmpty(),
+                    youtubeVideoId = top?.videoId.orEmpty(),
+                    youtubeTitle = top?.title.orEmpty(),
+                    youtubeDurationMs = top?.durationMs ?: 0L,
+                    youtubeThumbUrl = top?.thumbnailUrl.orEmpty(),
+                    matchedByHum = true
+                )
+                addHistoryItem(item)
+                triggerMatchHaptic()
+                _state.update {
+                    it.copy(
+                        phase = SongFinderPhase.FOUND,
+                        currentResult = item,
+                        alternateTracks = tracks.drop(1).take(5),
+                        isResolvingYoutube = false,
+                        currentMusicalNote = "",
+                        humPitchHistory = emptyList(),
+                        statusText = "Tune matched!",
+                        errorText = null,
+                        lastDetectionNonce = it.lastDetectionNonce + 1L
+                    )
+                }
+                return@launch
+            }
+
+            val notesPreview = contour.noteNames.take(8).joinToString(" → ")
+            val tip = if (geminiKey.isBlank()) {
+                "Tip: Hum a clear 6–8 sec melody, try Voice Words for Bangla Gojol lines, or add a free Gemini API key in Ask AI for full AI Hum-to-Search."
+            } else {
+                "Could not identify this hummed melody yet. Try humming a clearer chorus or speak a few words using Voice Match."
+            }
+            val msg = if (notesPreview.isNotBlank()) {
+                "Heard tune ($notesPreview) but no exact catalog match. $tip"
+            } else {
+                "Could not detect a clear melody. $tip"
+            }
+            _state.update {
+                it.copy(
+                    phase = SongFinderPhase.NOT_FOUND,
+                    micLevel = 0f,
+                    elapsedSec = 0,
+                    currentMusicalNote = "",
+                    humPitchHistory = emptyList(),
+                    statusText = "",
+                    errorText = msg
+                )
+            }
+        }
+    }
+
+    /**
      * Fallback search by heard lyrics / song or gojol line (supports Bangla & English)
      * directly against YouTube Music so even rare local Bangla Gojols can be played & downloaded!
      */
@@ -921,7 +1272,10 @@ class SongRecognizerManager @Inject constructor(
                             lyricsResults = tracks,
                             isSearchingLyrics = false,
                             isResolvingYoutube = false,
-                            statusText = "Match found!"
+                            statusText = "Match found!",
+                            errorText = null,
+                            offerPhoneDirectFallback = false,
+                            lastDetectionNonce = it.lastDetectionNonce + 1L
                         )
                     }
                 } else {
@@ -1327,6 +1681,23 @@ class SongRecognizerManager @Inject constructor(
         val PASS_CHECKPOINT_SECONDS: FloatArray = floatArrayOf(
             2.8f, 5.2f, 8.2f, 11.5f, 15.2f, 19.2f, 23.5f, 27.8f
         )
+
+        /**
+         * Returns true when any active output audio device routes media privately into headphones /
+         * Bluetooth earbuds (meaning speaker mic cannot hear phone playback and Android 10+
+         * AudioPlaybackCapture should engage automatically).
+         */
+        fun isHeadphoneAudioRoute(outputDeviceTypes: IntArray): Boolean {
+            return outputDeviceTypes.any { type ->
+                type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    type == AudioDeviceInfo.TYPE_HEARING_AID ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+            }
+        }
 
         /**
          * Computes the optimal `startSample until totalSamples` slice for each progressive recognition
