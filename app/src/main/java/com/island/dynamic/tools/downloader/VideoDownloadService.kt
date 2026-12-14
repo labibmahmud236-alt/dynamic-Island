@@ -181,19 +181,29 @@ class VideoDownloadService : Service() {
                 )
             )
 
-            val files = tempDir.walkTopDown()
+            val allTempFiles = tempDir.walkTopDown()
                 .filter { it.isFile && it.length() > 0L }
-                .filterNot {
-                    val low = it.name.lowercase()
-                    low.endsWith(".part") || low.endsWith(".ytdl") || low.endsWith(".temp") || low.endsWith(".json")
-                }
                 .toList()
+            val thumbExts = setOf("jpg", "jpeg", "png", "webp")
+            val ignoredExts = setOf("part", "ytdl", "temp", "json", "vtt", "srt", "ass", "lrc", "description")
+            val thumbFiles = allTempFiles.filter { it.extension.lowercase() in thumbExts }
+            val files = allTempFiles.filterNot { f ->
+                val ext = f.extension.lowercase()
+                ext in thumbExts || ext in ignoredExts
+            }
 
             val savedResults = mutableListOf<SavedMediaResult>()
             var saveError: String? = null
             for (f in files) {
                 try {
-                    savedResults += MediaStoreSaver.saveToPublicMediaStore(this, f)
+                    val baseName = f.nameWithoutExtension
+                    val matchedThumb = thumbFiles.firstOrNull { it.nameWithoutExtension == baseName }
+                        ?: thumbFiles.firstOrNull {
+                            val tBase = it.nameWithoutExtension
+                            tBase.isNotBlank() && (baseName.contains(tBase) || tBase.contains(baseName))
+                        }
+                        ?: if (files.size == 1) thumbFiles.firstOrNull() else null
+                    savedResults += MediaStoreSaver.saveToPublicMediaStore(this, f, matchedThumb)
                 } catch (t: Throwable) {
                     if (saveError == null) saveError = YoutubeDlEngineHolder.readableError(t)
                 }
@@ -227,6 +237,7 @@ class VideoDownloadService : Service() {
         req.addOption("--no-mtime")
         req.addOption("--newline")
         req.addOption("--windows-filenames")
+        req.addOption("--write-thumbnail")
         req.addOption("--concurrent-fragments", 4)
         req.addOption("--retries", 10)
         req.addOption("--fragment-retries", 10)

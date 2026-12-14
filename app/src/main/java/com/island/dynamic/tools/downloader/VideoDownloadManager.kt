@@ -7,6 +7,8 @@ import com.island.dynamic.core.logging.CrashLogger
 import com.island.dynamic.data.repository.IslandStateCoordinator
 import com.island.dynamic.domain.model.LiveActivityItem
 import com.island.dynamic.tools.converter.ConversionManager
+import com.island.dynamic.tools.music.MusicFormatUtils
+import com.island.dynamic.tools.music.YtMusicClient
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -14,6 +16,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +54,7 @@ class VideoDownloadManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueLock = Any()
     private val pendingQueue = ArrayDeque<DownloadTaskUi>()
+    private var playlistLoadJob: Job? = null
 
     private val historyFile = File(context.filesDir, "downloader_history.json")
     private val cookiesFile = File(context.filesDir, "downloader_cookies.txt")
@@ -89,7 +93,11 @@ class VideoDownloadManager @Inject constructor(
             _state.update { it.copy(previewError = "Enter a valid http(s) media link") }
             return
         }
-        _state.update { it.copy(isFetchingPreview = true, previewError = null) }
+        if (DownloaderUrlUtils.isPlaylistUrl(cleanUrl)) {
+            loadPlaylistPreview(cleanUrl)
+            return
+        }
+        _state.update { it.copy(isFetchingPreview = true, previewError = null, playlistPreview = null, playlistError = null) }
         scope.launch {
             val res = YoutubeDlEngineHolder.fetchPreview(context, cleanUrl)
             if (res.isSuccess) {
@@ -114,8 +122,180 @@ class VideoDownloadManager @Inject constructor(
         }
     }
 
+    /**
+     * Loads all items in a YouTube / YouTube Music playlist (including auto-Mix `RD...` playlists!)
+     * with thumbnails, titles, and durations so the user can check/uncheck specific songs or videos
+     * and download them as Audio or Video.
+     */
+    fun loadPlaylistPreview(rawUrl: String) {
+        val cleanUrl = DownloaderUrlUtils.extractFirstUrl(rawUrl)
+        if (!DownloaderUrlUtils.isValidHttpUrl(cleanUrl)) {
+            _state.update { it.copy(playlistError = "Paste a valid playlist link first") }
+            return
+        }
+        playlistLoadJob?.cancel()
+        _state.update {
+            it.copy(
+                isLoadingPlaylist = true,
+                playlistError = null,
+                previewError = null
+            )
+        }
+        playlistLoadJob = scope.launch {
+            val ytListId = DownloaderUrlUtils.extractYoutubePlaylistId(cleanUrl)
+            val ytSeedVideoId = DownloaderUrlUtils.extractYoutubeVideoId(cleanUrl)
+
+            val loaded: Result<PlaylistPreview> = if (!ytListId.isNullOrBlank()) {
+                val fastRes = YtMusicClient.getPlaylistDetails(ytListId, seedVideoId = ytSeedVideoId)
+                if (fastRes.isSuccess && fastRes.getOrThrow().tracks.isNotEmpty()) {
+                    val details = fastRes.getOrThrow()
+                    val entries = details.tracks.map { tr ->
+                        val watchUrl = "https://www.youtube.com/watch?v=${tr.videoId}"
+                        val thumb = tr.thumbnailUrl.ifBlank {
+                            MusicFormatUtils.upgradeThumbnailUrl("", tr.videoId)
+                        }
+                        PlaylistEntryItem(
+                            id = tr.videoId,
+                            url = watchUrl,
+                            title = tr.title,
+                            artist = tr.artist,
+                            durationSec = (tr.durationMs / 1000L).coerceAtLeast(0L),
+                            durationText = tr.durationText.ifBlank {
+                                if (tr.durationMs > 0L) MusicFormatUtils.formatMs(tr.durationMs) else ""
+                            },
+                            thumbnailUrl = thumb
+                        )
+                    }
+                    Result.success(
+                        PlaylistPreview(
+                            sourceUrl = cleanUrl,
+                            title = details.title.ifBlank { "YouTube Playlist" },
+                            items = entries
+                        )
+                    )
+                } else {
+                    YoutubeDlEngineHolder.fetchPlaylistPreview(context, cleanUrl)
+                }
+            } else {
+                YoutubeDlEngineHolder.fetchPlaylistPreview(context, cleanUrl)
+            }
+
+            loaded.onSuccess { preview ->
+                val allIds = preview.items.mapTo(LinkedHashSet()) { it.id }
+                _state.update {
+                    it.copy(
+                        isLoadingPlaylist = false,
+                        playlistPreview = preview,
+                        selectedPlaylistIds = allIds,
+                        playlistError = null,
+                        preview = null,
+                        previewError = null
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingPlaylist = false,
+                        playlistError = YoutubeDlEngineHolder.readableError(err)
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePlaylistItem(itemId: String) {
+        _state.update { st ->
+            val next = st.selectedPlaylistIds.toMutableSet()
+            if (!next.add(itemId)) next.remove(itemId)
+            st.copy(selectedPlaylistIds = next)
+        }
+    }
+
+    fun selectAllPlaylistItems() {
+        _state.update { st ->
+            val all = st.playlistPreview?.items?.mapTo(LinkedHashSet()) { it.id } ?: emptySet()
+            st.copy(selectedPlaylistIds = all)
+        }
+    }
+
+    fun deselectAllPlaylistItems() {
+        _state.update { it.copy(selectedPlaylistIds = emptySet()) }
+    }
+
+    fun clearPlaylistPreview() {
+        playlistLoadJob?.cancel()
+        _state.update {
+            it.copy(
+                playlistPreview = null,
+                selectedPlaylistIds = emptySet(),
+                isLoadingPlaylist = false,
+                playlistError = null
+            )
+        }
+    }
+
+    /**
+     * Enqueues ONLY the user-checked items from the active [PlaylistPreview] individually so each
+     * song/gojol/video downloads with its own title, thumbnail, progress bar, and chosen Audio/Video preset.
+     */
+    fun enqueueSelectedPlaylistItems(
+        category: DownloadMediaCategory,
+        videoQuality: VideoQualityPreset,
+        audioFormat: AudioFormatPreset,
+        useCookies: Boolean
+    ): Result<Int> {
+        val st = _state.value
+        val preview = st.playlistPreview
+            ?: return Result.failure(IllegalStateException("No playlist loaded"))
+        val selected = DownloaderUrlUtils.filterSelectedEntries(preview.items, st.selectedPlaylistIds)
+        if (selected.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one item to download"))
+        }
+        val allowCookies = useCookies && cookiesFile.isFile
+        val tasks = selected.map { entry ->
+            DownloadTaskUi(
+                id = UUID.randomUUID().toString(),
+                url = entry.url,
+                title = entry.title,
+                category = category,
+                videoQuality = videoQuality,
+                audioFormat = audioFormat,
+                isPlaylist = false,
+                useCookies = allowCookies,
+                thumbnailUrl = entry.thumbnailUrl.ifBlank { DownloaderUrlUtils.deriveYoutubeThumbnailUrl(entry.url) },
+                preparing = false,
+                isRunning = false,
+                progress = -1f,
+                statusText = "Queued",
+                detailLine = entry.artist.ifBlank { entry.url }
+            )
+        }
+        synchronized(queueLock) {
+            tasks.forEach { pendingQueue.addLast(it) }
+            syncQueueSnapshotLocked()
+        }
+        _state.update {
+            it.copy(
+                previewError = null,
+                playlistError = null,
+                engineMessage = "Queued ${tasks.size} selected item(s) from \"${preview.title}\""
+            )
+        }
+        VideoDownloadService.enqueueStart(context)
+        return Result.success(tasks.size)
+    }
+
     fun clearPreview() {
-        _state.update { it.copy(preview = null, previewError = null) }
+        _state.update {
+            it.copy(
+                preview = null,
+                previewError = null,
+                playlistPreview = null,
+                selectedPlaylistIds = emptySet(),
+                isLoadingPlaylist = false,
+                playlistError = null
+            )
+        }
     }
 
     fun enqueueDownload(
@@ -124,7 +304,9 @@ class VideoDownloadManager @Inject constructor(
         videoQuality: VideoQualityPreset,
         audioFormat: AudioFormatPreset,
         isPlaylist: Boolean,
-        useCookies: Boolean
+        useCookies: Boolean,
+        titleOverride: String? = null,
+        thumbnailUrlOverride: String? = null
     ): Result<DownloadTaskUi> {
         val cleanUrl = DownloaderUrlUtils.extractFirstUrl(rawUrl)
         if (!DownloaderUrlUtils.isValidHttpUrl(cleanUrl)) {
@@ -134,11 +316,18 @@ class VideoDownloadManager @Inject constructor(
         }
 
         val currentPreview = _state.value.preview
-        val initialTitle = if (currentPreview != null && currentPreview.url == cleanUrl) {
-            currentPreview.title
-        } else {
-            "${DownloaderUrlUtils.detectPlatformLabel(cleanUrl)} Media"
-        }
+        val initialTitle = titleOverride?.takeIf { it.isNotBlank() }
+            ?: if (currentPreview != null && currentPreview.url == cleanUrl) {
+                currentPreview.title
+            } else {
+                "${DownloaderUrlUtils.detectPlatformLabel(cleanUrl)} Media"
+            }
+        val initialThumb = thumbnailUrlOverride?.takeIf { it.isNotBlank() }
+            ?: if (currentPreview != null && currentPreview.url == cleanUrl && currentPreview.thumbnailUrl.isNotBlank()) {
+                currentPreview.thumbnailUrl
+            } else {
+                DownloaderUrlUtils.deriveYoutubeThumbnailUrl(cleanUrl)
+            }
 
         val task = DownloadTaskUi(
             id = UUID.randomUUID().toString(),
@@ -149,6 +338,7 @@ class VideoDownloadManager @Inject constructor(
             audioFormat = audioFormat,
             isPlaylist = isPlaylist,
             useCookies = useCookies && cookiesFile.isFile,
+            thumbnailUrl = initialThumb,
             preparing = false,
             isRunning = false,
             progress = -1f,
@@ -241,6 +431,9 @@ class VideoDownloadManager @Inject constructor(
 
     fun removeHistoryItem(id: String) {
         _state.update { s ->
+            s.historyItems.firstOrNull { it.id == id }?.localThumbPath?.takeIf { it.isNotBlank() }?.let { p ->
+                scope.launch { runCatching { File(p).delete() } }
+            }
             val updated = s.historyItems.filterNot { it.id == id }
             persistHistoryAsync(updated)
             s.copy(historyItems = updated)
@@ -249,6 +442,10 @@ class VideoDownloadManager @Inject constructor(
 
     fun clearHistory() {
         _state.update { s ->
+            val oldThumbs = s.historyItems.mapNotNull { it.localThumbPath.takeIf(String::isNotBlank) }
+            if (oldThumbs.isNotEmpty()) {
+                scope.launch { oldThumbs.forEach { p -> runCatching { File(p).delete() } } }
+            }
             persistHistoryAsync(emptyList())
             s.copy(historyItems = emptyList())
         }
@@ -294,6 +491,12 @@ class VideoDownloadManager @Inject constructor(
     internal fun recordSavedItems(sourceTask: DownloadTaskUi, saved: List<SavedMediaResult>) {
         if (saved.isEmpty()) return
         val newEntries = saved.map { res ->
+            val derivedThumb = DownloaderUrlUtils.deriveYoutubeThumbnailUrl(sourceTask.url, res.displayName)
+            val bestThumbUrl = if (saved.size == 1 && sourceTask.thumbnailUrl.isNotBlank()) {
+                sourceTask.thumbnailUrl
+            } else {
+                derivedThumb.ifBlank { sourceTask.thumbnailUrl }
+            }
             DownloadedMediaItem(
                 id = UUID.randomUUID().toString(),
                 name = res.displayName,
@@ -303,7 +506,9 @@ class VideoDownloadManager @Inject constructor(
                 qualityLabel = sourceTask.qualityBadge,
                 sizeBytes = res.sizeBytes,
                 durationSec = res.durationSec,
-                createdAtMs = System.currentTimeMillis()
+                createdAtMs = System.currentTimeMillis(),
+                thumbnailUrl = bestThumbUrl,
+                localThumbPath = res.localThumbPath
             )
         }
         _state.update { s ->

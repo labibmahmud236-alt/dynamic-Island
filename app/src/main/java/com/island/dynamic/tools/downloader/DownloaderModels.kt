@@ -44,6 +44,7 @@ data class DownloadTaskUi(
     val audioFormat: AudioFormatPreset,
     val isPlaylist: Boolean,
     val useCookies: Boolean,
+    val thumbnailUrl: String = "",
     val preparing: Boolean = false,
     val isRunning: Boolean = false,
     val progress: Float = -1f, // 0..100, <0 = indeterminate
@@ -62,7 +63,9 @@ data class DownloadedMediaItem(
     val qualityLabel: String,
     val sizeBytes: Long = 0L,
     val durationSec: Long = 0L,
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val thumbnailUrl: String = "",
+    val localThumbPath: String = ""
 )
 
 data class VideoUrlPreview(
@@ -70,7 +73,24 @@ data class VideoUrlPreview(
     val title: String,
     val uploader: String,
     val durationSec: Long,
-    val extractor: String
+    val extractor: String,
+    val thumbnailUrl: String = ""
+)
+
+data class PlaylistEntryItem(
+    val id: String,
+    val url: String,
+    val title: String,
+    val artist: String = "",
+    val durationSec: Long = 0L,
+    val durationText: String = "",
+    val thumbnailUrl: String = ""
+)
+
+data class PlaylistPreview(
+    val sourceUrl: String,
+    val title: String,
+    val items: List<PlaylistEntryItem>
 )
 
 data class DownloaderUiState(
@@ -84,16 +104,29 @@ data class DownloaderUiState(
     val hasCookiesFile: Boolean = false,
     val preview: VideoUrlPreview? = null,
     val isFetchingPreview: Boolean = false,
-    val previewError: String? = null
+    val previewError: String? = null,
+    val playlistPreview: PlaylistPreview? = null,
+    val selectedPlaylistIds: Set<String> = emptySet(),
+    val isLoadingPlaylist: Boolean = false,
+    val playlistError: String? = null
 )
 
 object DownloaderUrlUtils {
     private val URL_REGEX = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
+    private val YT_VIDEO_PATTERNS = listOf(
+        Regex("""[?&]v=([A-Za-z0-9_-]{11})"""),
+        Regex("""youtu\.be/([A-Za-z0-9_-]{11})"""),
+        Regex("""youtube\.com/shorts/([A-Za-z0-9_-]{11})"""),
+        Regex("""youtube\.com/embed/([A-Za-z0-9_-]{11})"""),
+        Regex("""youtube\.com/live/([A-Za-z0-9_-]{11})""")
+    )
+    private val YT_LIST_REGEX = Regex("""[?&]list=([A-Za-z0-9_-]+)""")
+    private val FILENAME_YT_ID_REGEX = Regex("""\[([A-Za-z0-9_-]{11})\]""")
 
     fun extractFirstUrl(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        val match = URL_REGEX.find(trimmed)?.value
+        val match = URL_REGEX.find(trimmed)?.value?.trimEnd('.', ',', ')', ']', ';')
         if (!match.isNullOrBlank()) return match
         if (trimmed.startsWith("www.", ignoreCase = true) ||
             listOf("youtube.com", "youtu.be", "tiktok.com", "instagram.com", "facebook.com", "fb.watch", "pin.it", "pinterest.com", "x.com", "twitter.com")
@@ -108,6 +141,39 @@ object DownloaderUrlUtils {
         val lower = url.trim().lowercase()
         return lower.startsWith("http://") || lower.startsWith("https://")
     }
+
+    fun extractYoutubeVideoId(url: String): String? {
+        for (pattern in YT_VIDEO_PATTERNS) {
+            val match = pattern.find(url)
+            if (match != null) return match.groupValues[1]
+        }
+        return null
+    }
+
+    fun extractYoutubePlaylistId(url: String): String? =
+        YT_LIST_REGEX.find(url)?.groupValues?.getOrNull(1)?.takeIf { it.length >= 6 }
+
+    fun extractYoutubeIdFromFileName(fileName: String): String? =
+        FILENAME_YT_ID_REGEX.find(fileName)?.groupValues?.getOrNull(1)
+
+    fun deriveYoutubeThumbnailUrl(sourceUrl: String, fileName: String = ""): String {
+        val id = extractYoutubeVideoId(sourceUrl)
+            ?: extractYoutubeIdFromFileName(fileName)
+            ?: return ""
+        return "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+    }
+
+    fun isPlaylistUrl(url: String): Boolean {
+        val clean = extractFirstUrl(url).lowercase()
+        if (clean.isBlank()) return false
+        if (extractYoutubePlaylistId(clean) != null) return true
+        return "/playlist" in clean || "start_radio=1" in clean || "/sets/" in clean
+    }
+
+    fun filterSelectedEntries(
+        items: List<PlaylistEntryItem>,
+        selectedIds: Set<String>
+    ): List<PlaylistEntryItem> = items.filter { it.id in selectedIds }
 
     fun detectPlatformLabel(url: String): String {
         val u = url.lowercase()

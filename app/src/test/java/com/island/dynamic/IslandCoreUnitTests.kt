@@ -1538,4 +1538,48 @@ class IslandCoreUnitTests {
         val restoredAll = SongRecognizerManager.restoreHistoryItemsToList(emptyList(), bulkEntries)
         assertEquals(listOf("s1", "s2", "s3"), restoredAll.map { it.id })
     }
+
+    @Test
+    fun `downloader url utils detect playlists derive youtube thumbnails and filter checked playlist entries`() {
+        // 1. Playlist detection across YouTube playlist, YT Music playlist, and auto-Mix RD links
+        assertTrue(DownloaderUrlUtils.isPlaylistUrl("https://www.youtube.com/playlist?list=PL1234567890abcdef"))
+        assertTrue(DownloaderUrlUtils.isPlaylistUrl("https://www.youtube.com/watch?v=laiFsjn6eFI&list=RDlaiFsjn6eFI&start_radio=1"))
+        assertTrue(DownloaderUrlUtils.isPlaylistUrl("https://music.youtube.com/playlist?list=OLAK5uy_abcd123456"))
+        assertFalse(DownloaderUrlUtils.isPlaylistUrl("https://www.youtube.com/watch?v=laiFsjn6eFI"))
+        assertFalse(DownloaderUrlUtils.isPlaylistUrl("https://www.tiktok.com/@user/video/123456789"))
+
+        assertEquals(
+            "RDlaiFsjn6eFI",
+            DownloaderUrlUtils.extractYoutubePlaylistId("https://www.youtube.com/watch?v=laiFsjn6eFI&list=RDlaiFsjn6eFI&start_radio=1")
+        )
+
+        // 2. Thumbnail derivation from both YouTube watch URL AND yt-dlp filename [videoId] bracket
+        assertEquals(
+            "https://i.ytimg.com/vi/JqLFnz7C_Io/hqdefault.jpg",
+            DownloaderUrlUtils.deriveYoutubeThumbnailUrl("https://youtu.be/JqLFnz7C_Io")
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi/laiFsjn6eFI/hqdefault.jpg",
+            DownloaderUrlUtils.deriveYoutubeThumbnailUrl(
+                sourceUrl = "https://www.youtube.com/playlist?list=PL1234567890",
+                fileName = "Hasbi Rabbi Bangla Gojol [laiFsjn6eFI].mp3"
+            )
+        )
+
+        // 3. Playlist checkbox selection preserves exact playlist order & skips unchecked items
+        val entries = listOf(
+            com.island.dynamic.tools.downloader.PlaylistEntryItem(id = "v1", url = "https://youtu.be/aaaaaaaaaaa", title = "Gojol 1"),
+            com.island.dynamic.tools.downloader.PlaylistEntryItem(id = "v2", url = "https://youtu.be/bbbbbbbbbbb", title = "Gojol 2"),
+            com.island.dynamic.tools.downloader.PlaylistEntryItem(id = "v3", url = "https://youtu.be/ccccccccccc", title = "Gojol 3")
+        )
+        val filtered = DownloaderUrlUtils.filterSelectedEntries(entries, setOf("v3", "v1"))
+        assertEquals(listOf("v1", "v3"), filtered.map { it.id })
+
+        // 4. Backward-compatible JSON deserialization for legacy DownloadedMediaItem without thumbnail fields
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacyJson = """{"id":"d1","name":"Test [laiFsjn6eFI].mp4","uri":"content://media/1","isAudio":false,"sourceUrl":"https://youtu.be/laiFsjn6eFI","qualityLabel":"1080p"}"""
+        val decoded = codec.decodeFromString(com.island.dynamic.tools.downloader.DownloadedMediaItem.serializer(), legacyJson)
+        assertEquals("", decoded.thumbnailUrl)
+        assertEquals("", decoded.localThumbPath)
+    }
 }

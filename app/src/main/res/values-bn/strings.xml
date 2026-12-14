@@ -223,4 +223,13 @@
     <string name="song_finder_desc_phone_hint">Facebook Reels, TikTok, YouTube বা হেডফোনে চলা গান ও গজল সরাসরি শনাক্ত করে — চিনলেই অটো বন্ধ হয়</string>
     <string name="local_media_no_audio_track">এই ভিডিওটিতে কোনো অডিও ট্র্যাক নেই</string>
     <string name="local_media_playback_failed">এই ফাইলটি থেকে অডিও প্লে করা যায়নি</string>
+    <string name="dl_load_playlist_btn">প্লেলিস্ট লোড করুন</string>
+    <string name="dl_loading_playlist">প্লেলিস্টের গান ও ভিডিও লোড হচ্ছে…</string>
+    <string name="dl_playlist_selected_count">%1$d / %2$d টি সিলেক্টেড</string>
+    <string name="dl_playlist_select_all">সব সিলেক্ট</string>
+    <string name="dl_playlist_deselect_all">সব আনচেক</string>
+    <string name="dl_playlist_hint">যেগুলো ডাউনলোড করতে চান না সেগুলো আনচেক করুন, তারপর নিচ থেকে Video বা Audio বাছুন</string>
+    <string name="dl_playlist_download_videos">সিলেক্টেড %1$d টি ভিডিও ডাউনলোড (%2$s)</string>
+    <string name="dl_playlist_download_audios">সিলেক্টেড %1$d টি অডিও ডাউনলোড (%2$s)</string>
+    <string name="dl_playlist_select_one_hint">ডাউনলোড করতে অন্তত ১টি আইটেম সিলেক্ট করুন</string>
 </resources>

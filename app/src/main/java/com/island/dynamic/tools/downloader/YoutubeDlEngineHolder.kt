@@ -91,16 +91,99 @@ object YoutubeDlEngineHolder {
 
     fun fetchPreview(context: Context, url: String): Result<VideoUrlPreview> = runCatching {
         val app = context.applicationContext
-        if (!ensureInitialized(app)) {
+        if (!ensureYtDlpOnlyInitialized(app)) {
             throw IllegalStateException(lastError ?: "Engine initialization failed")
         }
-        val info = YoutubeDL.getInstance().getInfo(url)
+        val req = YoutubeDLRequest(url).apply {
+            addOption("--no-playlist")
+            addOption("--no-warnings")
+            addOption("--no-check-certificates")
+        }
+        val info = YoutubeDL.getInstance().getInfo(req)
+        val thumb = info.thumbnail?.takeIf { it.isNotBlank() }
+            ?: DownloaderUrlUtils.deriveYoutubeThumbnailUrl(url)
         VideoUrlPreview(
             url = url,
             title = info.title?.takeIf { it.isNotBlank() } ?: "Media Video",
             uploader = info.uploader?.takeIf { it.isNotBlank() } ?: DownloaderUrlUtils.detectPlatformLabel(url),
             durationSec = info.duration.toLong().coerceAtLeast(0L),
-            extractor = info.extractorKey?.takeIf { it.isNotBlank() } ?: DownloaderUrlUtils.detectPlatformLabel(url)
+            extractor = info.extractorKey?.takeIf { it.isNotBlank() } ?: DownloaderUrlUtils.detectPlatformLabel(url),
+            thumbnailUrl = thumb
+        )
+    }
+
+    /**
+     * Fallback flat-playlist metadata loader via yt-dlp (`--flat-playlist -J`) for non-YouTube
+     * playlists or playlists not directly reachable via InnerTube.
+     */
+    fun fetchPlaylistPreview(context: Context, url: String): Result<PlaylistPreview> = runCatching {
+        val app = context.applicationContext
+        if (!ensureYtDlpOnlyInitialized(app)) {
+            throw IllegalStateException(lastError ?: "Engine initialization failed")
+        }
+        val req = YoutubeDLRequest(url).apply {
+            addOption("--flat-playlist")
+            addOption("--dump-single-json")
+            addOption("--no-warnings")
+            addOption("--no-check-certificates")
+            addOption("--playlist-end", 150)
+        }
+        val resp = YoutubeDL.getInstance().execute(req)
+        if (resp.exitCode != 0 || resp.out.isNullOrBlank()) {
+            throw IllegalStateException(resp.err?.takeLast(240)?.ifBlank { "Unable to read playlist" } ?: "Unable to read playlist")
+        }
+        val root = org.json.JSONObject(resp.out)
+        val playlistTitle = root.optString("title").trim().ifBlank {
+            "${DownloaderUrlUtils.detectPlatformLabel(url)} Playlist"
+        }
+        val entriesArr = root.optJSONArray("entries")
+        val items = ArrayList<PlaylistEntryItem>()
+        if (entriesArr != null) {
+            for (i in 0 until entriesArr.length()) {
+                val e = entriesArr.optJSONObject(i) ?: continue
+                val vidId = e.optString("id").trim()
+                val rawUrl = e.optString("url").trim().ifBlank { e.optString("webpage_url").trim() }
+                val entryUrl = when {
+                    rawUrl.startsWith("http", ignoreCase = true) -> rawUrl
+                    vidId.length == 11 -> "https://www.youtube.com/watch?v=$vidId"
+                    else -> continue
+                }
+                val title = e.optString("title").trim()
+                if (title.isBlank() || title.equals("[Deleted video]", true) || title.equals("[Private video]", true)) {
+                    continue
+                }
+                val uploader = e.optString("uploader").trim()
+                    .ifBlank { e.optString("channel").trim() }
+                val durSec = e.optDouble("duration", 0.0).toLong().coerceAtLeast(0L)
+                val thumbs = e.optJSONArray("thumbnails")
+                val bestThumb = e.optString("thumbnail").trim()
+                    .ifBlank {
+                        if (thumbs != null && thumbs.length() > 0) {
+                            thumbs.optJSONObject(thumbs.length() - 1)?.optString("url")?.trim().orEmpty()
+                        } else ""
+                    }
+                    .ifBlank { DownloaderUrlUtils.deriveYoutubeThumbnailUrl(entryUrl) }
+                val keyId = vidId.ifBlank { "pl_${i}_${entryUrl.hashCode()}" }
+                items.add(
+                    PlaylistEntryItem(
+                        id = keyId,
+                        url = entryUrl,
+                        title = title,
+                        artist = uploader,
+                        durationSec = durSec,
+                        durationText = if (durSec > 0L) com.island.dynamic.tools.music.MusicFormatUtils.formatMs(durSec * 1000L) else "",
+                        thumbnailUrl = bestThumb
+                    )
+                )
+            }
+        }
+        if (items.isEmpty()) {
+            throw IllegalStateException("No downloadable items found in this playlist")
+        }
+        PlaylistPreview(
+            sourceUrl = url,
+            title = playlistTitle,
+            items = items
         )
     }
 

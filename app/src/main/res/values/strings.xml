@@ -223,4 +223,13 @@
     <string name="song_finder_desc_phone_hint">Direct internal audio capture for Facebook Reels, TikTok, YouTube &amp; headphones — auto-stops instantly when detected</string>
     <string name="local_media_no_audio_track">This video has no audio track</string>
     <string name="local_media_playback_failed">Could not play audio from this file</string>
+    <string name="dl_load_playlist_btn">Load Playlist</string>
+    <string name="dl_loading_playlist">Loading playlist items…</string>
+    <string name="dl_playlist_selected_count">%1$d / %2$d selected</string>
+    <string name="dl_playlist_select_all">Select All</string>
+    <string name="dl_playlist_deselect_all">Deselect All</string>
+    <string name="dl_playlist_hint">Uncheck any songs or videos you want to skip, then choose Video or Audio below</string>
+    <string name="dl_playlist_download_videos">Download %1$d Selected Videos (%2$s)</string>
+    <string name="dl_playlist_download_audios">Download %1$d Selected Audios (%2$s)</string>
+    <string name="dl_playlist_select_one_hint">Select at least 1 item to download</string>
 </resources>

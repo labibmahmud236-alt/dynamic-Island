@@ -887,23 +887,27 @@ class OnlineMusicManager @Inject constructor(
                 val resolved = runCatching { YtMusicClient.resolvePlayableTrack(track) }.getOrNull()
                 if (resolved != null && !resolved.isPendingResolve) {
                     onPendingTrackResolved(track.videoId, resolved)
-                    enqueueMp3DownloadByVideoId(resolved.videoId)
+                    enqueueMp3Download(resolved)
                 }
             }
             return
         }
-        enqueueMp3DownloadByVideoId(track.videoId)
+        enqueueMp3Download(track)
     }
 
-    private fun enqueueMp3DownloadByVideoId(videoId: String) {
-        val url = "https://www.youtube.com/watch?v=$videoId"
+    private fun enqueueMp3Download(track: MusicTrack) {
+        val url = "https://www.youtube.com/watch?v=${track.videoId}"
         downloadManager.enqueueDownload(
             rawUrl = url,
             category = DownloadMediaCategory.AUDIO,
             videoQuality = VideoQualityPreset.P720,
             audioFormat = AudioFormatPreset.MP3_BEST,
             isPlaylist = false,
-            useCookies = false
+            useCookies = false,
+            titleOverride = track.title,
+            thumbnailUrlOverride = track.thumbnailUrl.ifBlank {
+                MusicFormatUtils.upgradeThumbnailUrl("", track.videoId)
+            }
         )
     }
 
