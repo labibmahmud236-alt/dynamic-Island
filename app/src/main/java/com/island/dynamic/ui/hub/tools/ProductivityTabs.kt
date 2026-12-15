@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MicOff
@@ -86,12 +89,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.island.dynamic.R
 import com.island.dynamic.data.repository.MediaCommand
 import com.island.dynamic.data.repository.QuickToggleCommand
 import com.island.dynamic.domain.model.HubOverlayAction
@@ -376,6 +381,10 @@ fun NowPlayingToolTab(
     // Stay visible on Pause / Stop / Next via sticky `nowPlayingMedia` until the user taps the corner `×`!
     val media = uiState.allActivities.filterIsInstance<LiveActivityItem.MediaActivity>().firstOrNull()
         ?: uiState.nowPlayingMedia
+    // 0 = Player (Now Playing controls), 1 = My Media (Phone & SD Card Audio + Video browser)
+    var activePage by remember { mutableIntStateOf(0) }
+    var mediaRefreshNonce by remember { mutableIntStateOf(0) }
+
     var seekPos by remember(media?.positionMs, media?.title) {
         mutableFloatStateOf((media?.positionMs ?: 0L).toFloat())
     }
@@ -386,9 +395,7 @@ fun NowPlayingToolTab(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         CrestActionHeader(
@@ -399,145 +406,229 @@ fun NowPlayingToolTab(
                 else -> "Paused • ${media.outputDeviceName}"
             },
             isPinned = isPinned,
+            onRefresh = if (activePage == 1) {
+                { mediaRefreshNonce += 1 }
+            } else null,
             onTogglePin = onTogglePin,
             onOpenSettings = onOpenSettings,
             onCollapse = onCollapse
         )
 
-        if (media == null) {
-            CrestCard {
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = palette.textMuted, modifier = Modifier.size(28.dp))
-                    Spacer(Modifier.height(6.dp))
-                    Text("Nothing playing right now", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Play audio or video in any player to control playback here.", color = palette.textSecondary, fontSize = 11.sp)
+        // 2-Page Switcher inside Now Playing: Player | My Media (Audio + Video)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.card)
+                .border(1.dp, palette.border.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            listOf(
+                Triple(stringResource(R.string.now_playing_tab_player), Icons.Rounded.GraphicEq, 0),
+                Triple(stringResource(R.string.now_playing_tab_device), Icons.Rounded.FolderOpen, 1)
+            ).forEach { (label, icon, idx) ->
+                val active = activePage == idx
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) palette.activePillBg else Color.Transparent)
+                        .clickable { activePage = idx }
+                        .padding(vertical = 6.dp, horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = when {
+                            active -> palette.activePillFg
+                            idx == 0 && media?.isPlaying == true -> palette.toggleGreen
+                            else -> palette.textSecondary
+                        },
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = label,
+                        color = if (active) palette.activePillFg else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-        } else {
-            CrestCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (activePage == 1) {
+                DeviceMediaBrowserSection(
+                    hub = hub,
+                    activeMedia = media,
+                    refreshNonce = mediaRefreshNonce,
+                    onJumpToPlayer = { activePage = 0 },
+                    onCollapse = onCollapse
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.cardElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val art = remember(media.albumArtBytes) {
-                            media.albumArtBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
-                        }
-                        if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                        else Icon(Icons.Rounded.MusicNote, null, tint = palette.textPrimary, modifier = Modifier.size(24.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(media.title, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(media.artist.ifBlank { media.appName }, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(media.appName, color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (!media.isPlaying) {
-                                Text(
-                                    text = "Paused",
-                                    color = palette.accentAmber,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(palette.accentAmber.copy(alpha = 0.14f))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                    if (media == null) {
+                        CrestCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, null, tint = palette.textMuted, modifier = Modifier.size(28.dp))
+                                Text("Nothing playing right now", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Play audio or video in any player to control playback here.", color = palette.textSecondary, fontSize = 11.sp)
+                                Spacer(Modifier.height(4.dp))
+                                CrestPrimaryButton(
+                                    text = stringResource(R.string.now_playing_browse_device_btn),
+                                    onClick = { activePage = 1 }
                                 )
                             }
                         }
-                    }
-                    // Corner `×` dismiss button — keeps paused/stopped tracks right here until user taps `×`!
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (!media.isPlaying) palette.cardElevated else palette.cardElevated.copy(alpha = 0.6f)
-                            )
-                            .clickable {
-                                if (media.packageName == context.packageName) {
-                                    com.island.dynamic.tools.music.getOnlineMusicManager(context).stopAndDismiss()
+                    } else {
+                        CrestCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.cardElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val art = remember(media.albumArtBytes) {
+                                        media.albumArtBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
+                                    }
+                                    if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                                    else Icon(Icons.Rounded.MusicNote, null, tint = palette.textPrimary, modifier = Modifier.size(24.dp))
                                 }
-                                hub.coordinator.dismissNowPlayingMedia()
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(media.title, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(media.artist.ifBlank { media.appName }, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(media.appName, color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (!media.isPlaying) {
+                                            Text(
+                                                text = "Paused",
+                                                color = palette.accentAmber,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(palette.accentAmber.copy(alpha = 0.14f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                // Corner `×` dismiss button — keeps paused/stopped tracks right here until user taps `×`!
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (!media.isPlaying) palette.cardElevated else palette.cardElevated.copy(alpha = 0.6f)
+                                        )
+                                        .clickable {
+                                            if (media.packageName == context.packageName) {
+                                                com.island.dynamic.tools.music.getOnlineMusicManager(context).stopAndDismiss()
+                                            }
+                                            hub.coordinator.dismissNowPlayingMedia()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Dismiss Now Playing",
+                                        tint = if (!media.isPlaying) palette.textPrimary else palette.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            val dur = media.durationMs.coerceAtLeast(1000L).toFloat()
+                            Spacer(Modifier.height(6.dp))
+                            Slider(
+                                value = seekPos.coerceIn(0f, dur),
+                                onValueChange = { seekPos = it },
+                                onValueChangeFinished = { hub.coordinator.sendMediaCommand(MediaCommand.SEEK, seekPos.toLong()) },
+                                valueRange = 0f..dur,
+                                colors = SliderDefaults.colors(thumbColor = palette.sliderFill, activeTrackColor = palette.sliderFill, inactiveTrackColor = palette.sliderTrack)
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(formatDurationShort(seekPos.toLong()), color = palette.textMuted, fontSize = 10.sp)
+                                Text("-${formatDurationShort((media.durationMs - seekPos.toLong()).coerceAtLeast(0L))}", color = palette.textMuted, fontSize = 10.sp)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.SHUFFLE_TOGGLE) }) {
+                                    Icon(Icons.Rounded.Shuffle, null, tint = if (media.shuffleEnabled) palette.toggleGreen else palette.textSecondary)
+                                }
+                                IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.PREVIOUS) }) {
+                                    Icon(Icons.Rounded.SkipPrevious, null, tint = palette.textPrimary, modifier = Modifier.size(26.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.activePillBg)
+                                        .clickable { hub.coordinator.sendMediaCommand(MediaCommand.PLAY_PAUSE) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        null,
+                                        tint = palette.activePillFg,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.NEXT) }) {
+                                    Icon(Icons.Rounded.SkipNext, null, tint = palette.textPrimary, modifier = Modifier.size(26.dp))
+                                }
+                                IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.REPEAT_TOGGLE) }) {
+                                    Icon(Icons.Rounded.Repeat, null, tint = if (media.repeatMode > 0) palette.toggleGreen else palette.textSecondary)
+                                }
+                            }
+                        }
+
+                        CrestCapsuleSlider(
+                            valuePercent = volPct,
+                            icon = Icons.Rounded.VolumeUp,
+                            readoutText = "${volPct.toInt()}",
+                            onValueChange = {
+                                volPct = it
+                                hub.sendQuickToggle(QuickToggleCommand.MEDIA_VOLUME, it.toInt())
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss Now Playing",
-                            tint = if (!media.isPlaying) palette.textPrimary else palette.textMuted,
-                            modifier = Modifier.size(15.dp)
+                            onValueChangeFinished = { hub.sendQuickToggle(QuickToggleCommand.MEDIA_VOLUME, volPct.toInt()) }
                         )
-                    }
-                }
-                val dur = media.durationMs.coerceAtLeast(1000L).toFloat()
-                Spacer(Modifier.height(6.dp))
-                Slider(
-                    value = seekPos.coerceIn(0f, dur),
-                    onValueChange = { seekPos = it },
-                    onValueChangeFinished = { hub.coordinator.sendMediaCommand(MediaCommand.SEEK, seekPos.toLong()) },
-                    valueRange = 0f..dur,
-                    colors = SliderDefaults.colors(thumbColor = palette.sliderFill, activeTrackColor = palette.sliderFill, inactiveTrackColor = palette.sliderTrack)
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatDurationShort(seekPos.toLong()), color = palette.textMuted, fontSize = 10.sp)
-                    Text("-${formatDurationShort((media.durationMs - seekPos.toLong()).coerceAtLeast(0L))}", color = palette.textMuted, fontSize = 10.sp)
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.SHUFFLE_TOGGLE) }) {
-                        Icon(Icons.Rounded.Shuffle, null, tint = if (media.shuffleEnabled) palette.toggleGreen else palette.textSecondary)
-                    }
-                    IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.PREVIOUS) }) {
-                        Icon(Icons.Rounded.SkipPrevious, null, tint = palette.textPrimary, modifier = Modifier.size(26.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(palette.activePillBg)
-                            .clickable { hub.coordinator.sendMediaCommand(MediaCommand.PLAY_PAUSE) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            null,
-                            tint = palette.activePillFg,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.NEXT) }) {
-                        Icon(Icons.Rounded.SkipNext, null, tint = palette.textPrimary, modifier = Modifier.size(26.dp))
-                    }
-                    IconButton(onClick = { hub.coordinator.sendMediaCommand(MediaCommand.REPEAT_TOGGLE) }) {
-                        Icon(Icons.Rounded.Repeat, null, tint = if (media.repeatMode > 0) palette.toggleGreen else palette.textSecondary)
                     }
                 }
             }
-
-            CrestCapsuleSlider(
-                valuePercent = volPct,
-                icon = Icons.Rounded.VolumeUp,
-                readoutText = "${volPct.toInt()}",
-                onValueChange = {
-                    volPct = it
-                    hub.sendQuickToggle(QuickToggleCommand.MEDIA_VOLUME, it.toInt())
-                },
-                onValueChangeFinished = { hub.sendQuickToggle(QuickToggleCommand.MEDIA_VOLUME, volPct.toInt()) }
-            )
         }
     }
 }

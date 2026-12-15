@@ -1926,4 +1926,90 @@ class IslandCoreUnitTests {
         val restoredSaved = com.island.dynamic.tools.music.OnlineMusicManager.restoreIndexedSavedLinks(afterSavedDel, listOf(removedSaved!!))
         assertEquals(listOf(savedMix.id, savedSingle.id), restoredSaved.map { it.id })
     }
+
+    @Test
+    fun `local device media repository classifies audio and video items filters searches and builds playable tracks`() {
+        // 1. Runtime permissions across Android 13+ (API 33+) vs Android 8-12 (API 26-32)
+        val perms33 = com.island.dynamic.tools.music.LocalDeviceMediaRepository.requiredMediaPermissions(sdkInt = 33)
+        assertEquals(
+            listOf(android.Manifest.permission.READ_MEDIA_AUDIO, android.Manifest.permission.READ_MEDIA_VIDEO),
+            perms33.toList()
+        )
+        val perms31 = com.island.dynamic.tools.music.LocalDeviceMediaRepository.requiredMediaPermissions(sdkInt = 31)
+        assertEquals(listOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), perms31.toList())
+
+        // 2. Folder extraction & resolution formatting (internal storage + SD card paths)
+        assertEquals("Gojol", com.island.dynamic.tools.music.LocalDeviceMediaRepository.extractFolderFromPath("/storage/ABCD-1234/Music/Gojol/allah_allah.mp3"))
+        assertEquals("Download", com.island.dynamic.tools.music.LocalDeviceMediaRepository.extractFolderFromPath("Download/"))
+        assertEquals("1080p", com.island.dynamic.tools.music.LocalDeviceMediaRepository.formatResolutionLabel(1920, 1080))
+        assertEquals("720p", com.island.dynamic.tools.music.LocalDeviceMediaRepository.formatResolutionLabel(720, 1280))
+        assertEquals("4K", com.island.dynamic.tools.music.LocalDeviceMediaRepository.formatResolutionLabel(3840, 2160))
+
+        // 3. System beep filter keeps real user audio and drops tiny notification beeps
+        assertFalse(com.island.dynamic.tools.music.LocalDeviceMediaRepository.isUsableAudioEntry(durationMs = 500L, sizeBytes = 4096L, folderName = "Download"))
+        assertFalse(com.island.dynamic.tools.music.LocalDeviceMediaRepository.isUsableAudioEntry(durationMs = 2000L, sizeBytes = 32_000L, folderName = "Notifications"))
+        assertTrue(com.island.dynamic.tools.music.LocalDeviceMediaRepository.isUsableAudioEntry(durationMs = 185_000L, sizeBytes = 4_000_000L, folderName = "Download"))
+
+        // 4. Filter, sort, and toMusicTrack conversion for Audio & Video items
+        val a1 = com.island.dynamic.tools.music.DeviceMediaItem(
+            mediaStoreId = 10L,
+            contentUri = "content://media/external/audio/media/10",
+            title = "Allah Allah Gojol",
+            artist = "Abu Rayhan",
+            folderName = "Download",
+            durationMs = 295_000L,
+            sizeBytes = 5_200_000L,
+            dateAddedSec = 200L,
+            isVideo = false
+        )
+        val a2 = com.island.dynamic.tools.music.DeviceMediaItem(
+            mediaStoreId = 11L,
+            contentUri = "content://media/external/audio/media/11",
+            title = "Barsaat",
+            artist = "<unknown>",
+            folderName = "SD Music",
+            durationMs = 186_000L,
+            sizeBytes = 3_900_000L,
+            dateAddedSec = 500L,
+            isVideo = false
+        )
+        val v1 = com.island.dynamic.tools.music.DeviceMediaItem(
+            mediaStoreId = 20L,
+            contentUri = "content://media/external/video/media/20",
+            title = "Hasbi Rabbi Video",
+            folderName = "Camera",
+            durationMs = 240_000L,
+            sizeBytes = 25_000_000L,
+            dateAddedSec = 700L,
+            isVideo = true,
+            resolution = "1080p"
+        )
+
+        val newest = com.island.dynamic.tools.music.LocalDeviceMediaRepository.filterAndSortItems(
+            listOf(a1, a2), query = "", sortOrder = com.island.dynamic.tools.music.DeviceMediaSortOrder.NEWEST
+        )
+        assertEquals(listOf(11L, 10L), newest.map { it.mediaStoreId })
+
+        val byName = com.island.dynamic.tools.music.LocalDeviceMediaRepository.filterAndSortItems(
+            listOf(a2, a1), query = "", sortOrder = com.island.dynamic.tools.music.DeviceMediaSortOrder.NAME_ASC
+        )
+        assertEquals(listOf(10L, 11L), byName.map { it.mediaStoreId })
+
+        val searched = com.island.dynamic.tools.music.LocalDeviceMediaRepository.filterAndSortItems(
+            listOf(a1, a2), query = "SD Music", sortOrder = com.island.dynamic.tools.music.DeviceMediaSortOrder.NEWEST
+        )
+        assertEquals(listOf(11L), searched.map { it.mediaStoreId })
+
+        val audioTrack = a2.toMusicTrack()
+        assertTrue(audioTrack.isLocalMedia)
+        assertFalse(audioTrack.isVideoAudioOnly)
+        assertEquals("SD Music", audioTrack.artist)
+        assertEquals("3:06", audioTrack.durationText)
+
+        val videoTrack = v1.toMusicTrack()
+        assertTrue(videoTrack.isLocalMedia)
+        assertTrue(videoTrack.isVideoAudioOnly)
+        assertEquals("Camera • Video Audio", videoTrack.artist)
+        assertTrue(videoTrack.thumbnailUrl.startsWith("local_art:"))
+    }
 }

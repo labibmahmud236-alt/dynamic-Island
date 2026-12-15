@@ -226,7 +226,32 @@ class OnlineMusicPlaybackService : Service(), MusicPlaybackHost {
         ensureForegroundNotification()
 
         if (track.isLocalMedia && track.localUri.isNotBlank()) {
-            startLocalExoPlayback(Uri.parse(track.localUri), startPositionMs = startPositionMs)
+            val uri = Uri.parse(track.localUri)
+            startLocalExoPlayback(uri, startPositionMs = startPositionMs)
+            val existingArt = currentArtwork
+            if (existingArt != null) {
+                musicManager.onLocalTrackMetadataUpdated(track = track, artwork = existingArt)
+                updateMediaSessionMetadata(track, existingArt, track.durationMs)
+                updateNotification()
+            } else {
+                val targetId = track.videoId
+                val artKey = track.thumbnailUrl.ifBlank { LocalMediaHelper.buildLocalArtworkKey(targetId) }
+                metadataJob = serviceScope.launch {
+                    val bmp = LocalDeviceMediaRepository.loadLocalThumbnailBitmap(
+                        context = applicationContext,
+                        uri = uri,
+                        isVideo = track.isVideoAudioOnly,
+                        cacheKey = artKey
+                    )
+                    if (bmp != null && currentTrack?.videoId == targetId) {
+                        currentArtwork = bmp
+                        val dur = player.duration.takeIf { it > 0L } ?: track.durationMs
+                        musicManager.onLocalTrackMetadataUpdated(track = track, artwork = bmp)
+                        updateMediaSessionMetadata(track, bmp, dur)
+                        updateNotification()
+                    }
+                }
+            }
             return
         }
 

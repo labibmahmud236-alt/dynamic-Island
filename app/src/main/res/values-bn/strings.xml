@@ -257,4 +257,22 @@
     <string name="music_saved_open_error_empty">এই প্লেলিস্টে প্লে করার মতো কোনো ট্র্যাক পাওয়া যায়নি।</string>
     <string name="music_undo_deleted_item">মুছে ফেলা হয়েছে: \"%1$s\"</string>
     <string name="music_undo_cleared_recent">%1$d টি রিসেন্ট গান মুছে ফেলা হয়েছে</string>
+    <string name="now_playing_tab_player">প্লেয়ার</string>
+    <string name="now_playing_tab_device">ফোনের ফাইল</string>
+    <string name="now_playing_subtab_audio">অডিও (%1$d)</string>
+    <string name="now_playing_subtab_video">ভিডিও (%1$d)</string>
+    <string name="now_playing_browse_device_btn">ফোনের অডিও ও ভিডিও দেখুন</string>
+    <string name="now_playing_search_hint">ফোনের গান, গজল বা ভিডিও খুঁজুন…</string>
+    <string name="now_playing_sort_newest">নতুন</string>
+    <string name="now_playing_sort_az">নাম</string>
+    <string name="now_playing_perm_title">ফোন ও মেমোরি কার্ডের মিডিয়া অনুমতি</string>
+    <string name="now_playing_perm_desc">আপনার ফোন ও মেমোরি কার্ডে থাকা সব অডিও ও ভিডিও গান/গজল ছবিসহ দেখতে ও প্লে করতে মিডিয়া অনুমতি দিন।</string>
+    <string name="now_playing_perm_grant_btn">অনুমতি দিন</string>
+    <string name="now_playing_scanning_audio">ফোন ও মেমোরি কার্ডের অডিও স্ক্যান হচ্ছে…</string>
+    <string name="now_playing_scanning_video">ফোন ও মেমোরি কার্ডের ভিডিও স্ক্যান হচ্ছে…</string>
+    <string name="now_playing_empty_audio">এই ফোনে কোনো অডিও গান বা গজল পাওয়া যায়নি।</string>
+    <string name="now_playing_empty_video">এই ফোনে কোনো ভিডিও পাওয়া যায়নি।</string>
+    <string name="now_playing_empty_search">মিলছে এমন কোনো ফাইল পাওয়া যায়নি।</string>
+    <string name="now_playing_video_audio_tag">ভিডিও → অডিও</string>
+    <string name="now_playing_watch_video_cd">ভিডিও দেখুন</string>
 </resources>

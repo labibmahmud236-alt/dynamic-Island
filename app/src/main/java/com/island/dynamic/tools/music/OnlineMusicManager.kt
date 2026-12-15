@@ -1317,7 +1317,7 @@ class OnlineMusicManager @Inject constructor(
             return
         }
 
-        if (cachedArtVideoId != track.videoId && track.thumbnailUrl.isNotBlank()) {
+        if (cachedArtVideoId != track.videoId && track.thumbnailUrl.isNotBlank() && !track.isLocalMedia) {
             cachedArtVideoId = track.videoId
             cachedArtBytes = null
             scope.launch {

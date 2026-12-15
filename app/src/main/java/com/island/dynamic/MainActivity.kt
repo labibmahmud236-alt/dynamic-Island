@@ -269,6 +269,9 @@ private fun DynamicIslandRoot(
             mainViewModel.toolHubManager.refreshCalendarEvents()
         }
     }
+    val mediaPermissionsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        mainViewModel.refreshStatus()
+    }
 
     // Handle external deep links from ShareTargetActivity or Floating Overlay actions
     LaunchedEffect(incomingIntent) {
@@ -311,6 +314,9 @@ private fun DynamicIslandRoot(
             HubOverlayAction.REQUEST_MIC_PERMISSION -> runtimePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             HubOverlayAction.REQUEST_CAMERA_PERMISSION -> runtimePermissionLauncher.launch(Manifest.permission.CAMERA)
             HubOverlayAction.REQUEST_CALENDAR_PERMISSION -> runtimePermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+            HubOverlayAction.REQUEST_MEDIA_STORAGE_PERMISSION -> mediaPermissionsLauncher.launch(
+                com.island.dynamic.tools.music.LocalDeviceMediaRepository.requiredMediaPermissions()
+            )
             null -> Unit
         }
         onIntentConsumed()
