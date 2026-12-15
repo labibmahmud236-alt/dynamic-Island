@@ -2012,4 +2012,58 @@ class IslandCoreUnitTests {
         assertEquals("Camera • Video Audio", videoTrack.artist)
         assertTrue(videoTrack.thumbnailUrl.startsWith("local_art:"))
     }
+
+    @Test
+    fun `charging animation styles provide 10 designs accurate liquid level math and backward compatible json`() {
+        val allStyles = com.island.dynamic.domain.model.ChargingAnimationStyle.entries
+        assertEquals(10, allStyles.size)
+        assertEquals(allStyles.size, allStyles.map { it.displayName }.toSet().size)
+        allStyles.forEach { style ->
+            assertTrue(style.displayName.isNotBlank())
+            assertTrue(style.subtitle.isNotBlank())
+            val accent = com.island.dynamic.overlay.chargingStyleAccentColor(style, isFastCharging = true)
+            assertTrue(accent.alpha > 0.9f)
+        }
+
+        // Fill fraction clamping (0..100 -> 0f..1f)
+        assertEquals(0f, com.island.dynamic.overlay.computeChargingFillFraction(-10), 0.0001f)
+        assertEquals(0.20f, com.island.dynamic.overlay.computeChargingFillFraction(20), 0.0001f)
+        assertEquals(0.50f, com.island.dynamic.overlay.computeChargingFillFraction(50), 0.0001f)
+        assertEquals(0.97f, com.island.dynamic.overlay.computeChargingFillFraction(97), 0.0001f)
+        assertEquals(1f, com.island.dynamic.overlay.computeChargingFillFraction(150), 0.0001f)
+
+        // Liquid wave waterline mapping (0% below bottom, 50% exact center, 100% above top, safe on 0 diameter)
+        val top = 10f
+        val diameter = 100f
+        assertTrue(com.island.dynamic.overlay.computeWaveWaterlineY(top, diameter, 0f, 4f) > top + diameter)
+        assertEquals(top + diameter / 2f, com.island.dynamic.overlay.computeWaveWaterlineY(top, diameter, 0.5f, 4f), 0.001f)
+        assertTrue(com.island.dynamic.overlay.computeWaveWaterlineY(top, diameter, 1f, 4f) < top)
+        assertEquals(top, com.island.dynamic.overlay.computeWaveWaterlineY(top, 0f, 0.5f, 4f), 0.001f)
+
+        // English & Bangla percentage badge formatting
+        assertEquals("50%", com.island.dynamic.overlay.formatChargingBadgeText(50, useBanglaNumerals = false))
+        assertEquals("৫০%", com.island.dynamic.overlay.formatChargingBadgeText(50, useBanglaNumerals = true))
+        assertEquals("100%", com.island.dynamic.overlay.formatChargingBadgeText(120, useBanglaNumerals = false))
+
+        // Backward-compatible deserialization from legacy settings JSON missing chargingAnimationStyle
+        val legacyJson = """{"serviceEnabled":true,"idleWidthDp":112.0}"""
+        val decodedLegacy = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString<IslandSettings>(legacyJson)
+        assertEquals(
+            com.island.dynamic.domain.model.ChargingAnimationStyle.CLASSIC_BOLT,
+            decodedLegacy.chargingAnimationStyle
+        )
+
+        // Round-trip serialization preserves selected charging animation style
+        val custom = IslandSettings(
+            chargingAnimationStyle = com.island.dynamic.domain.model.ChargingAnimationStyle.IRIDESCENT_LIQUID_GLASS
+        )
+        val encoded = kotlinx.serialization.json.Json.encodeToString(IslandSettings.serializer(), custom)
+        val decoded = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString<IslandSettings>(encoded)
+        assertEquals(
+            com.island.dynamic.domain.model.ChargingAnimationStyle.IRIDESCENT_LIQUID_GLASS,
+            decoded.chargingAnimationStyle
+        )
+    }
 }

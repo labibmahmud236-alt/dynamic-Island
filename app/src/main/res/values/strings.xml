@@ -275,4 +275,9 @@
     <string name="now_playing_empty_search">No matching files found.</string>
     <string name="now_playing_video_audio_tag">Video → Audio</string>
     <string name="now_playing_watch_video_cd">Watch Video</string>
+    <string name="section_charging_animations">Charging Bubble Animations</string>
+    <string name="cust_cat_charging_anim_sub">10 animated charging orb styles for the Dynamic Island bubble</string>
+    <string name="charging_anim_preview_level">Test Battery Level</string>
+    <string name="charging_anim_test_live">Preview on Island</string>
+    <string name="charging_anim_gallery_hint">Choose from %1$d Charging Bubble Styles — activates automatically whenever your charger is plugged in</string>
 </resources>

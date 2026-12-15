@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.island.dynamic.R
 import com.island.dynamic.domain.model.BatteryIconStyle
+import com.island.dynamic.domain.model.ChargingAnimationStyle
 import com.island.dynamic.domain.model.CrestColorPreset
 import com.island.dynamic.domain.model.DoubleTapAction
 import com.island.dynamic.domain.model.HubDockStyle
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
@@ -85,6 +87,8 @@ import com.island.dynamic.overlay.displayName
 import com.island.dynamic.ui.components.LivePreviewBanner
 import com.island.dynamic.ui.hub.AppThemeLivePreviewCard
 import com.island.dynamic.ui.hub.AppThemeStyleOptionsCard
+import com.island.dynamic.ui.hub.ChargingAnimationLivePlayground
+import com.island.dynamic.ui.hub.ChargingAnimationStyleCard
 import com.island.dynamic.ui.hub.ClassicThemeSwatchTile
 import com.island.dynamic.ui.hub.DesignerThemeKitCard
 import com.island.dynamic.ui.hub.GlassGlossinessControlCard
@@ -101,6 +105,7 @@ private enum class CustomizePage {
     APP_UI_THEME,
     DIMENSIONS,
     THEMES,
+    CHARGING_ANIMATIONS,
     HUB_DOCK_STYLE,
     HUB_ICON_STYLE,
     MOTION_GESTURES,
@@ -137,6 +142,7 @@ fun CustomizationScreen(
 
     var currentPage by rememberSaveable { mutableStateOf(CustomizePage.HOME) }
     var iconPackFilter by rememberSaveable { mutableStateOf(0) } // 0=All, 1=Animated, 2=Static
+    var chargingPreviewPercent by rememberSaveable { mutableStateOf(50) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var appPickerTarget by remember { mutableStateOf<String?>(null) } // "doubleTap" or "shortcut"
@@ -169,6 +175,14 @@ fun CustomizationScreen(
             badgeText = themeDisplayName(settings.themeStyle),
             icon = Icons.Rounded.Palette,
             accentColor = Color(0xFFA855F7)
+        ),
+        CustomizeCategoryMeta(
+            page = CustomizePage.CHARGING_ANIMATIONS,
+            titleRes = R.string.section_charging_animations,
+            subtitleRes = R.string.cust_cat_charging_anim_sub,
+            badgeText = "${ChargingAnimationStyle.entries.size} • ${settings.chargingAnimationStyle.displayName}",
+            icon = Icons.Rounded.Bolt,
+            accentColor = Color(0xFF06B6D4)
         ),
         CustomizeCategoryMeta(
             page = CustomizePage.HUB_DOCK_STYLE,
@@ -250,10 +264,11 @@ fun CustomizationScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         // Pinned Live Preview at top so every slider/theme tweak renders immediately
-        // (Hidden on Hub Dock / Icon Style / App UI Theme pages so each dedicated gallery gets full room)
+        // (Hidden on Hub Dock / Icon Style / App UI Theme / Charging Animations pages so each dedicated gallery gets full room)
         if (currentPage != CustomizePage.HUB_DOCK_STYLE &&
             currentPage != CustomizePage.HUB_ICON_STYLE &&
-            currentPage != CustomizePage.APP_UI_THEME
+            currentPage != CustomizePage.APP_UI_THEME &&
+            currentPage != CustomizePage.CHARGING_ANIMATIONS
         ) {
             LivePreviewBanner(
                 uiState = uiState,
@@ -576,6 +591,58 @@ fun CustomizationScreen(
                     }
                 }
             }
+            }
+
+            // Charging Bubble Animations (Classic Bolt + 9 Live Procedural Animated Orb Styles)
+            if (currentPage == CustomizePage.CHARGING_ANIMATIONS) {
+                item(key = "charging_anim_playground") {
+                    ChargingAnimationLivePlayground(
+                        selectedStyle = settings.chargingAnimationStyle,
+                        previewPercent = chargingPreviewPercent,
+                        onPreviewPercentChange = { chargingPreviewPercent = it },
+                        useBanglaNumerals = settings.useBanglaNumerals,
+                        reducedMotion = settings.reducedMotion,
+                        palette = hubPalette,
+                        onTestOnLiveIsland = { viewModel.triggerFakeCharging(chargingPreviewPercent) }
+                    )
+                }
+                item(key = "charging_anim_header") {
+                    Text(
+                        text = stringResource(
+                            R.string.charging_anim_gallery_hint,
+                            ChargingAnimationStyle.entries.size
+                        ),
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                    )
+                }
+                val styleRows = ChargingAnimationStyle.entries.chunked(2)
+                items(styleRows, key = { row -> row.joinToString("_") { it.name } }) { rowStyles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowStyles.forEach { style ->
+                            ChargingAnimationStyleCard(
+                                style = style,
+                                selected = settings.chargingAnimationStyle == style,
+                                previewPercent = chargingPreviewPercent,
+                                useBanglaNumerals = settings.useBanglaNumerals,
+                                reducedMotion = settings.reducedMotion,
+                                palette = hubPalette,
+                                onClick = {
+                                    viewModel.updateSettings { it.copy(chargingAnimationStyle = style) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowStyles.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                item(key = "charging_anim_bottom_pad") { Spacer(Modifier.height(14.dp)) }
             }
 
             // Hub Bottom Dock Bar Styles (17 selectable designer UI styles)

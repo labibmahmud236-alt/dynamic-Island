@@ -62,6 +62,23 @@ enum class BatteryIconStyle {
 }
 
 @Serializable
+enum class ChargingAnimationStyle(
+    val displayName: String,
+    val subtitle: String
+) {
+    CLASSIC_BOLT("Classic Bolt", "Minimal lightning bolt inside the bubble"),
+    EMERALD_LIQUID_ORB("Emerald Wave Orb", "Glowing green liquid wave & rising energy particles"),
+    NEON_CYAN_LIME_RING("Neon Cyber Ring", "Luminous cyan-to-lime glowing progress ring"),
+    AQUA_EMBOSSED_FILL("Aqua Liquid Fill", "Embossed aqua water wave rising by battery %"),
+    CHROMA_SPECTRUM_RING("Chroma Spectrum", "Live rainbow hue-cycling progress arc"),
+    CYBER_AMBER_RING("Cyber Gold Gauge", "AMOLED golden arc with crisp digital readout"),
+    NEOMORPHIC_AURORA_ORB("Neomorphic Aura", "Minimal white disc with orbiting pastel aurora"),
+    ULTRAVIOLET_NEON_ARC("Ultraviolet Glow", "Crisp white orb with obsidian-to-magenta arc"),
+    MONOCHROME_INK_WAVE("Monochrome Ink", "Editorial B&W ink wave with inverted serif %"),
+    IRIDESCENT_LIQUID_GLASS("Iridescent Glass", "Holographic liquid wave, bubbles & live %")
+}
+
+@Serializable
 enum class AppLanguage {
     SYSTEM,
     ENGLISH,
@@ -90,6 +107,7 @@ data class IslandSettings(
 
     // Visual Themes
     val themeStyle: IslandThemeStyle = IslandThemeStyle.CLASSIC_BLACK,
+    val chargingAnimationStyle: ChargingAnimationStyle = ChargingAnimationStyle.CLASSIC_BOLT,
     val customSolidColorArgb: Long = 0xFF10131A,
     val gradientStartColorArgb: Long = 0xFF38BDF8,
     val gradientEndColorArgb: Long = 0xFFA855F7,

@@ -879,10 +879,10 @@ class IslandStateCoordinator @Inject constructor(
         )
     }
 
-    fun triggerFakeCharging() {
+    fun triggerFakeCharging(batteryPercent: Int = 82) {
         upsertLiveActivity(
             LiveActivityItem.ChargingActivity(
-                batteryPercent = 82,
+                batteryPercent = batteryPercent.coerceIn(1, 100),
                 isCharging = true,
                 isFastCharging = true,
                 wattageHint = "67W Turbo",

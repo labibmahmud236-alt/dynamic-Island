@@ -202,7 +202,7 @@ class MainViewModel @Inject constructor(
     fun triggerFakeOtp() = coordinator.triggerFakeOtp()
     fun triggerFakeMusic() = coordinator.triggerFakeMusic()
     fun triggerFakeCall() = coordinator.triggerFakeCall()
-    fun triggerFakeCharging() = coordinator.triggerFakeCharging()
+    fun triggerFakeCharging(batteryPercent: Int = 82) = coordinator.triggerFakeCharging(batteryPercent)
     fun triggerFakeNavigation() = coordinator.triggerFakeNavigation()
     fun triggerFakeRide() = coordinator.triggerFakeRide()
     fun clearDemoStates() = coordinator.clearDemoItems()

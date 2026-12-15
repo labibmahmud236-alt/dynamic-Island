@@ -121,6 +121,7 @@ import com.island.dynamic.core.util.Formatters
 import com.island.dynamic.data.repository.CallCommand
 import com.island.dynamic.data.repository.MediaCommand
 import com.island.dynamic.data.repository.QuickToggleCommand
+import com.island.dynamic.domain.model.ChargingAnimationStyle
 import com.island.dynamic.domain.model.ClosedIslandStyle
 import com.island.dynamic.domain.model.DoubleTapAction
 import com.island.dynamic.domain.model.HubToolId
@@ -515,6 +516,7 @@ fun DynamicIslandSurface(
         ) {
             SecondaryBubblePill(
                 activity = uiState.secondaryActivity,
+                settings = settings,
                 visuals = visuals,
                 height = animHeight,
                 onClick = {
@@ -783,32 +785,67 @@ private fun CompactActivityContent(
             }
 
             is LiveActivityItem.ChargingActivity -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = if (activity.isFastCharging) Color(0xFF38BDF8) else Color(0xFF4ADE80),
-                        modifier = Modifier.size(iconSize)
-                    )
-                    if (showMidText) {
-                        Spacer(Modifier.width(4.dp))
+                val style = settings.chargingAnimationStyle
+                val accent = chargingStyleAccentColor(style, activity.isFastCharging)
+                if (style != ChargingAnimationStyle.CLASSIC_BOLT) {
+                    val orbSize = (compactHeightDp - 4f).coerceIn(22f, 34f).dp
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ChargingAnimationOrb(
+                            style = style,
+                            batteryPercent = activity.batteryPercent,
+                            isFastCharging = activity.isFastCharging,
+                            size = orbSize,
+                            useBanglaNumerals = settings.useBanglaNumerals,
+                            reducedMotion = settings.reducedMotion,
+                            showPercentText = true
+                        )
+                        if (showMidText) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (activity.isFastCharging) stringResource(R.string.fast_charging_label)
+                                else stringResource(R.string.charging_label),
+                                color = visuals.contentColor,
+                                fontSize = compactTextSize.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (showRightSlot) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = if (activity.isFastCharging) Color(0xFF38BDF8) else Color(0xFF4ADE80),
+                            modifier = Modifier.size(iconSize)
+                        )
+                        if (showMidText) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (activity.isFastCharging) stringResource(R.string.fast_charging_label)
+                                else stringResource(R.string.charging_label),
+                                color = visuals.contentColor,
+                                fontSize = compactTextSize.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (showRightSlot) {
                         Text(
-                            text = if (activity.isFastCharging) stringResource(R.string.fast_charging_label)
-                            else stringResource(R.string.charging_label),
-                            color = visuals.contentColor,
+                            text = Formatters.toBanglaNumeralsIfNeeded("${activity.batteryPercent}%", settings.useBanglaNumerals),
+                            color = Color(0xFF4ADE80),
                             fontSize = compactTextSize.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }
-                }
-                if (showRightSlot) {
-                    Text(
-                        text = Formatters.toBanglaNumeralsIfNeeded("${activity.batteryPercent}%", settings.useBanglaNumerals),
-                        color = Color(0xFF4ADE80),
-                        fontSize = compactTextSize.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
                 }
             }
 
@@ -981,11 +1018,34 @@ private fun CompactActivityContent(
 @Composable
 private fun SecondaryBubblePill(
     activity: LiveActivityItem?,
+    settings: IslandSettings,
     visuals: ResolvedIslandVisuals,
     height: Dp,
     onClick: () -> Unit
 ) {
     if (activity == null) return
+    if (activity is LiveActivityItem.ChargingActivity &&
+        settings.chargingAnimationStyle != ChargingAnimationStyle.CLASSIC_BOLT
+    ) {
+        Box(
+            modifier = Modifier
+                .size(height.coerceAtLeast(1.dp))
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            ChargingAnimationOrb(
+                style = settings.chargingAnimationStyle,
+                batteryPercent = activity.batteryPercent,
+                isFastCharging = activity.isFastCharging,
+                size = height.coerceAtLeast(1.dp),
+                useBanglaNumerals = settings.useBanglaNumerals,
+                reducedMotion = settings.reducedMotion,
+                showPercentText = true
+            )
+        }
+        return
+    }
     val icon = when (activity) {
         is LiveActivityItem.MediaActivity -> Icons.Rounded.MusicNote
         is LiveActivityItem.CallActivity -> Icons.Rounded.Call
@@ -1536,24 +1596,38 @@ private fun ExpandedChargingContent(
     settings: IslandSettings,
     visuals: ResolvedIslandVisuals
 ) {
+    val style = settings.chargingAnimationStyle
+    val accent = chargingStyleAccentColor(style, charging.isFastCharging)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(contentAlignment = Alignment.Center) {
-                ChargingRingBadge(
+            if (style != ChargingAnimationStyle.CLASSIC_BOLT) {
+                ChargingAnimationOrb(
+                    style = style,
                     batteryPercent = charging.batteryPercent,
                     isFastCharging = charging.isFastCharging,
-                    size = 52.dp
+                    size = 62.dp,
+                    useBanglaNumerals = settings.useBanglaNumerals,
+                    reducedMotion = settings.reducedMotion,
+                    showPercentText = true
                 )
-                Text(
-                    text = Formatters.toBanglaNumeralsIfNeeded("${charging.batteryPercent}%", settings.useBanglaNumerals),
-                    color = visuals.contentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            } else {
+                Box(contentAlignment = Alignment.Center) {
+                    ChargingRingBadge(
+                        batteryPercent = charging.batteryPercent,
+                        isFastCharging = charging.isFastCharging,
+                        size = 52.dp
+                    )
+                    Text(
+                        text = Formatters.toBanglaNumeralsIfNeeded("${charging.batteryPercent}%", settings.useBanglaNumerals),
+                        color = visuals.contentColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column {
@@ -1580,7 +1654,7 @@ private fun ExpandedChargingContent(
         Icon(
             imageVector = Icons.Rounded.Bolt,
             contentDescription = null,
-            tint = if (charging.isFastCharging) Color(0xFF38BDF8) else Color(0xFF4ADE80),
+            tint = accent,
             modifier = Modifier.size(30.dp)
         )
     }

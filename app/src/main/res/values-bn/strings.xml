@@ -275,4 +275,9 @@
     <string name="now_playing_empty_search">মিলছে এমন কোনো ফাইল পাওয়া যায়নি।</string>
     <string name="now_playing_video_audio_tag">ভিডিও → অডিও</string>
     <string name="now_playing_watch_video_cd">ভিডিও দেখুন</string>
+    <string name="section_charging_animations">চার্জিং বাবল অ্যানিমেশন</string>
+    <string name="cust_cat_charging_anim_sub">ডায়নামিক আইল্যান্ডের চার্জিং গোল বাবলের জন্য ১০টি লাইভ অ্যানিমেটেড স্টাইল</string>
+    <string name="charging_anim_preview_level">ব্যাটারি পার্সেন্ট প্রিভিউ</string>
+    <string name="charging_anim_test_live">আইল্যান্ডে প্রিভিউ দেখুন</string>
+    <string name="charging_anim_gallery_hint">%1$dটি চার্জিং বাবল স্টাইল থেকে পছন্দেরটি বাছুন — ফোন চার্জে লাগালেই সাথে সাথে এটি অ্যানিমেট হবে</string>
 </resources>
