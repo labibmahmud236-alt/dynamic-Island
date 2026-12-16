@@ -280,4 +280,5 @@
     <string name="charging_anim_preview_level">Test Battery Level</string>
     <string name="charging_anim_test_live">Preview on Island</string>
     <string name="charging_anim_gallery_hint">Choose from %1$d Charging Bubble Styles — activates automatically whenever your charger is plugged in</string>
+    <string name="charging_anim_full_pill_badge">Full Pill</string>
 </resources>

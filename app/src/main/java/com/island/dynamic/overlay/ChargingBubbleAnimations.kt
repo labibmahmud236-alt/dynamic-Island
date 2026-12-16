@@ -33,7 +33,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.island.dynamic.core.util.Formatters
 import com.island.dynamic.domain.model.ChargingAnimationStyle
+import com.island.dynamic.domain.model.CutoutGeometry
+import com.island.dynamic.domain.model.IslandPresentationMode
+import com.island.dynamic.domain.model.IslandScreenEdge
+import com.island.dynamic.domain.model.IslandSettings
+import com.island.dynamic.domain.model.IslandUiState
+import com.island.dynamic.domain.model.LiveActivityItem
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -1481,6 +1488,365 @@ private fun drawCenteredText(
     val fm = paint.fontMetrics
     val baseline = cy - (fm.ascent + fm.descent) / 2f
     nc.drawText(text, cx, baseline, paint)
+}
+
+/**
+ * Shared guard controlling whether the separate circular secondary live-activity bubble should render.
+ * Full-pill charging styles (such as Iridescent Liquid Glass Capsule) live directly inside the main
+ * Dynamic Island capsule pill itself instead of spawning a separate circular bubble on the right.
+ */
+fun shouldShowSecondaryBubble(state: IslandUiState): Boolean {
+    if (state.presentationMode != IslandPresentationMode.COMPACT_ACTIVITY) return false
+    val secondary = state.secondaryActivity ?: return false
+    if (secondary is LiveActivityItem.ChargingActivity &&
+        state.settings.chargingAnimationStyle.isFullPillStyle
+    ) {
+        return false
+    }
+    return true
+}
+
+/**
+ * Returns true when a real physical center front-camera punch-hole sits behind the collapsed
+ * Dynamic Island pill's center, so full-pill charging text can frame around the camera lens
+ * instead of being obscured by the hardware hole.
+ */
+fun isCenterCameraCutoutOverPill(
+    cutout: CutoutGeometry,
+    settings: IslandSettings,
+    isPreviewMode: Boolean
+): Boolean {
+    if (isPreviewMode || !cutout.hasCutout) return false
+    if (settings.islandScreenEdge != IslandScreenEdge.TOP) return false
+    if (settings.offsetYDp >= 14f) return false
+    if (cutout.screenWidthPx <= 0) return false
+    val distFromCenter = abs(cutout.centerXpx - (cutout.screenWidthPx / 2f))
+    return distFromCenter < cutout.screenWidthPx * 0.12f
+}
+
+/**
+ * Full-pill Iridescent Liquid Glass Capsule renderer matching the holographic glass pill design:
+ * obsidian glass chamber, rising Gold -> Mint -> Cyan -> Violet dual sine waves strictly proportional
+ * to battery %, rising glass micro-bubbles, crystal top reflection, and crisp centered live %.
+ */
+@Composable
+fun IridescentGlassChargingCapsule(
+    batteryPercent: Int,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 20.dp,
+    outerGlowPadding: Dp = 0.dp,
+    useBanglaNumerals: Boolean = false,
+    reducedMotion: Boolean = false,
+    showCenterPercent: Boolean = true
+) {
+    val clampedPct = batteryPercent.coerceIn(0, 100)
+    val fillFraction = computeChargingFillFraction(clampedPct)
+    val badgeText = remember(clampedPct, useBanglaNumerals) {
+        formatChargingBadgeText(clampedPct, useBanglaNumerals, includePercentSign = true)
+    }
+
+    val phase = if (reducedMotion) {
+        0.25f
+    } else {
+        val transition = rememberInfiniteTransition(label = "iridescent_capsule_charging")
+        val anim by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "iridescent_capsule_phase"
+        )
+        anim
+    }
+
+    val capsulePath = remember { Path() }
+    val frontWavePath = remember { Path() }
+    val backWavePath = remember { Path() }
+    val fillPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val strokePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val textPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+
+    Canvas(modifier = modifier) {
+        val totalW = this.size.width
+        val totalH = this.size.height
+        if (totalW <= 2f || totalH <= 2f) return@Canvas
+
+        val padPx = outerGlowPadding.toPx().coerceIn(0f, minOf(totalW, totalH) * 0.25f)
+        val left = padPx
+        val top = padPx
+        val w = (totalW - padPx * 2f).coerceAtLeast(2f)
+        val h = (totalH - padPx * 2f).coerceAtLeast(2f)
+        val right = left + w
+        val bottom = top + h
+        val cr = cornerRadius.toPx().coerceIn(2f, minOf(w, h) / 2f)
+        val phaseRad = (phase * 2.0 * PI).toFloat()
+        val shimmerShift = sin(phaseRad) * w * 0.08f
+
+        val iridescentColors = intArrayOf(
+            0xFFFFAD1F.toInt(), // Solar Amber-Gold
+            0xFFFDE047.toInt(), // Luminous Lemon-Gold
+            0xFF6EE7B7.toInt(), // Translucent Mint
+            0xFF22D3EE.toInt(), // Electric Aqua-Cyan
+            0xFF60A5FA.toInt(), // Vivid Sky-Azure
+            0xFFA855F7.toInt()  // Iridescent Violet
+        )
+        val iridescentStops = floatArrayOf(0f, 0.20f, 0.42f, 0.64f, 0.82f, 1f)
+
+        drawIntoCanvas { canvas ->
+            val nc = canvas.nativeCanvas
+
+            // Optional soft iridescent outer glow halo around the glass capsule (preview / expanded cards)
+            if (padPx >= 1.5f) {
+                strokePaint.reset()
+                strokePaint.isAntiAlias = true
+                strokePaint.style = Paint.Style.STROKE
+                strokePaint.shader = LinearGradient(
+                    left,
+                    top + h / 2f,
+                    right,
+                    top + h / 2f,
+                    iridescentColors,
+                    iridescentStops,
+                    Shader.TileMode.CLAMP
+                )
+                strokePaint.alpha = 46
+                strokePaint.strokeWidth = padPx * 1.9f
+                nc.drawRoundRect(left, top, right, bottom, cr, cr, strokePaint)
+
+                strokePaint.alpha = 78
+                strokePaint.strokeWidth = padPx * 0.95f
+                nc.drawRoundRect(left, top, right, bottom, cr, cr, strokePaint)
+                strokePaint.alpha = 255
+            }
+
+            // Deep glossy obsidian glass capsule chamber
+            capsulePath.reset()
+            capsulePath.addRoundRect(left, top, right, bottom, cr, cr, Path.Direction.CW)
+
+            fillPaint.reset()
+            fillPaint.isAntiAlias = true
+            fillPaint.style = Paint.Style.FILL
+            fillPaint.shader = LinearGradient(
+                left,
+                top,
+                left,
+                bottom,
+                intArrayOf(0xFF0E1018.toInt(), 0xFF05060B.toInt(), 0xFF0B0E18.toInt()),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            nc.drawPath(capsulePath, fillPaint)
+
+            nc.save()
+            nc.clipPath(capsulePath)
+
+            val amp = if (fillFraction <= 0.02f || fillFraction >= 0.98f) 0f else (h * 0.11f).coerceIn(1.4f, 6.5f)
+            val waterY = computeWaveWaterlineY(top, h, fillFraction, amp)
+            val cycles = (w / h).coerceIn(1.3f, 2.8f)
+
+            // Soft iridescent internal bloom rising slightly above the liquid crest inside the black glass
+            if (fillFraction > 0f) {
+                fillPaint.shader = LinearGradient(
+                    left + shimmerShift,
+                    waterY,
+                    right + shimmerShift,
+                    waterY,
+                    iridescentColors,
+                    iridescentStops,
+                    Shader.TileMode.CLAMP
+                )
+                fillPaint.alpha = 64
+                nc.drawRect(left, (waterY - h * 0.28f).coerceAtLeast(top), right, bottom, fillPaint)
+                fillPaint.alpha = 255
+            }
+
+            // Back translucent iridescent wave
+            buildCapsuleWavePath(
+                path = backWavePath,
+                left = left,
+                width = w,
+                bottom = bottom,
+                waterlineY = waterY - amp * 0.32f,
+                phaseRad = -phaseRad + 1.5f,
+                amplitudePx = amp * 0.90f,
+                cycles = cycles * 0.92f
+            )
+            fillPaint.shader = LinearGradient(
+                left - shimmerShift,
+                waterY,
+                right - shimmerShift,
+                waterY,
+                iridescentColors,
+                iridescentStops,
+                Shader.TileMode.CLAMP
+            )
+            fillPaint.alpha = 118
+            nc.drawPath(backWavePath, fillPaint)
+            fillPaint.alpha = 255
+
+            // Front vibrant iridescent liquid wave rising strictly proportional to battery %
+            buildCapsuleWavePath(
+                path = frontWavePath,
+                left = left,
+                width = w,
+                bottom = bottom,
+                waterlineY = waterY,
+                phaseRad = phaseRad,
+                amplitudePx = amp,
+                cycles = cycles
+            )
+            fillPaint.shader = LinearGradient(
+                left + shimmerShift,
+                waterY,
+                right + shimmerShift,
+                waterY,
+                iridescentColors,
+                iridescentStops,
+                Shader.TileMode.CLAMP
+            )
+            nc.drawPath(frontWavePath, fillPaint)
+
+            // Pearlescent bright specular meniscus line along the rolling liquid wave crest
+            if (fillFraction in 0.02f..0.98f) {
+                strokePaint.reset()
+                strokePaint.isAntiAlias = true
+                strokePaint.style = Paint.Style.STROKE
+                strokePaint.strokeWidth = (h * 0.036f).coerceIn(0.9f, 2.2f)
+                strokePaint.color = 0xBBFFFFFF.toInt()
+                nc.drawPath(frontWavePath, strokePaint)
+            }
+
+            // Rising glass fizz micro-bubbles inside the liquid (matching the video's sparkling bubbles!)
+            if (fillFraction > 0.08f) {
+                nc.save()
+                nc.clipPath(frontWavePath)
+                strokePaint.reset()
+                strokePaint.isAntiAlias = true
+                strokePaint.style = Paint.Style.STROKE
+                strokePaint.strokeWidth = (h * 0.022f).coerceIn(0.6f, 1.4f)
+                fillPaint.shader = null
+
+                val bubbleCount = 16
+                val liquidSpan = (bottom - waterY).coerceAtLeast(h * 0.18f)
+                for (i in 0 until bubbleCount) {
+                    val seed = (i * 0.197f + 0.05f) % 1f
+                    val prog = (phase * 1.15f + seed) % 1f
+                    val bx = left + w * (0.08f + 0.84f * ((i * 0.317f + 0.06f) % 1f)) +
+                        sin(phaseRad * 1.3f + i * 1.6f) * (h * 0.05f)
+                    val by = bottom - prog * liquidSpan
+                    val br = h * (0.024f + (i % 3) * 0.014f)
+                    val bAlpha = (sin(prog * PI.toFloat()).coerceIn(0f, 1f) * 205f).toInt().coerceIn(0, 255)
+                    fillPaint.color = ((bAlpha / 3) shl 24) or 0x00FFFFFF
+                    nc.drawCircle(bx, by, br, fillPaint)
+                    strokePaint.color = (bAlpha shl 24) or 0x00FFFFFF
+                    nc.drawCircle(bx, by, br, strokePaint)
+                }
+                nc.restore()
+            }
+
+            // Curved crystal glass specular top reflection across the upper capsule lip
+            fillPaint.shader = LinearGradient(
+                left,
+                top,
+                left,
+                top + h * 0.44f,
+                intArrayOf(0x4AFFFFFF, 0x16FFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            nc.drawRoundRect(
+                left + w * 0.03f,
+                top + h * 0.04f,
+                right - w * 0.03f,
+                top + h * 0.46f,
+                cr * 0.85f,
+                cr * 0.85f,
+                fillPaint
+            )
+
+            nc.restore()
+
+            // Sleek iridescent-crystal glass rim border around the capsule
+            val rimW = (h * 0.036f).coerceIn(1.1f, 2.2f)
+            strokePaint.reset()
+            strokePaint.isAntiAlias = true
+            strokePaint.style = Paint.Style.STROKE
+            strokePaint.strokeWidth = rimW
+            strokePaint.shader = LinearGradient(
+                left,
+                top,
+                right,
+                bottom,
+                intArrayOf(
+                    0xAAFFFFFF.toInt(),
+                    0x88FFBE2E.toInt(),
+                    0x9938BDF8.toInt(),
+                    0xAAA855F7.toInt()
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            nc.drawRoundRect(
+                left + rimW * 0.5f,
+                top + rimW * 0.5f,
+                right - rimW * 0.5f,
+                bottom - rimW * 0.5f,
+                cr,
+                cr,
+                strokePaint
+            )
+
+            // Crisp snow-white live battery % right where "Subscribe" sits in the video
+            if (showCenterPercent) {
+                val textSizePx = (h * 0.46f).coerceIn(10f, w * 0.28f)
+                drawCenteredText(
+                    nc = nc,
+                    text = badgeText,
+                    cx = left + w / 2f,
+                    cy = top + h / 2f,
+                    textSizePx = textSizePx,
+                    colorInt = 0xFFFFFFFF.toInt(),
+                    typeface = Typeface.DEFAULT_BOLD,
+                    paint = textPaint,
+                    shadowRadius = (h * 0.10f).coerceIn(2f, 7f),
+                    shadowColor = 0xCC04060C.toInt()
+                )
+            }
+        }
+    }
+}
+
+private fun buildCapsuleWavePath(
+    path: Path,
+    left: Float,
+    width: Float,
+    bottom: Float,
+    waterlineY: Float,
+    phaseRad: Float,
+    amplitudePx: Float,
+    cycles: Float
+) {
+    path.reset()
+    val startX = left - 2f
+    val endX = left + width + 2f
+    val bottomY = bottom + 4f
+    val steps = 40
+    val span = endX - startX
+
+    val firstY = waterlineY + sin(phaseRad) * amplitudePx
+    path.moveTo(startX, bottomY)
+    path.lineTo(startX, firstY)
+    for (i in 1..steps) {
+        val t = i.toFloat() / steps
+        val x = startX + t * span
+        val angle = (t * cycles * 2.0 * PI).toFloat() + phaseRad
+        val y = waterlineY + sin(angle) * amplitudePx
+        path.lineTo(x, y)
+    }
+    path.lineTo(endX, bottomY)
+    path.close()
 }
 
 private fun hsvToArgb(hueDeg: Float, saturation: Float, value: Float): Int {

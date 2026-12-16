@@ -353,9 +353,7 @@ class OverlayWindowHost @Inject constructor(
                 val density = state.cutout.density.coerceAtLeast(1f)
                 val heightDp = (state.cutout.statusBarHeightPx / density).coerceAtLeast(28f).dp
                 val (boxW, boxH, _) = computeTargetIslandBoxSize(state, isPreviewMode = false)
-                val splitExtraDp = if (state.presentationMode == IslandPresentationMode.COMPACT_ACTIVITY &&
-                    state.secondaryActivity != null
-                ) boxH.value + 10f else 0f
+                val splitExtraDp = if (shouldShowSecondaryBubble(state)) boxH.value + 10f else 0f
                 val totalWpx = ((boxW.value + splitExtraDp) * density)
                 val screenWdp = state.cutout.screenWidthPx / density
                 val islandLeftDp = CutoutDetector.computeClampedLeftX(
@@ -647,9 +645,7 @@ class OverlayWindowHost @Inject constructor(
         val density = state.cutout.density.coerceAtLeast(1f)
         val (boxW, boxH, _) = computeTargetIslandBoxSize(state, isPreviewMode = false)
 
-        val splitExtraDp = if (state.presentationMode == IslandPresentationMode.COMPACT_ACTIVITY &&
-            state.secondaryActivity != null
-        ) {
+        val splitExtraDp = if (shouldShowSecondaryBubble(state)) {
             boxH.value + 10f
         } else {
             0f
@@ -912,8 +908,7 @@ class OverlayWindowHost @Inject constructor(
                         }
                         else -> {
                             // If a secondary live-activity bubble is displayed on the right edge, tapping it cycles activities
-                            if (mode == IslandPresentationMode.COMPACT_ACTIVITY &&
-                                st.secondaryActivity != null &&
+                            if (shouldShowSecondaryBubble(st) &&
                                 width > 0 &&
                                 ev.x >= width - (44f * density)
                             ) {

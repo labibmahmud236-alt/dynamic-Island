@@ -44,6 +44,7 @@ import com.island.dynamic.core.util.Formatters
 import com.island.dynamic.domain.model.ChargingAnimationStyle
 import com.island.dynamic.overlay.AudioVisualizerBars
 import com.island.dynamic.overlay.ChargingAnimationOrb
+import com.island.dynamic.overlay.IridescentGlassChargingCapsule
 import com.island.dynamic.overlay.chargingStyleAccentColor
 import kotlin.math.roundToInt
 
@@ -76,7 +77,7 @@ fun ChargingAnimationLivePlayground(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Mock top status bar strip showing the split Dynamic Island + Circular Charging Bubble
+            // Mock top status bar strip showing either the Full-Pill Iridescent Capsule OR Split Dynamic Island + Circular Bubble
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -90,88 +91,100 @@ fun ChargingAnimationLivePlayground(
                     .padding(horizontal = 12.dp, vertical = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Main Dynamic Island pill (mock media playing so the split circular bubble appears beside it)
+                if (selectedStyle.isFullPillStyle) {
+                    IridescentGlassChargingCapsule(
+                        batteryPercent = previewPercent,
+                        cornerRadius = 21.dp,
+                        outerGlowPadding = 6.dp,
+                        useBanglaNumerals = useBanglaNumerals,
+                        reducedMotion = reducedMotion,
+                        showCenterPercent = true,
+                        modifier = Modifier.size(width = 168.dp, height = 50.dp)
+                    )
+                } else {
                     Row(
-                        modifier = Modifier
-                            .size(width = 124.dp, height = 38.dp)
-                            .clip(RoundedCornerShape(19.dp))
-                            .background(Color(0xFF050608))
-                            .border(
-                                width = 1.dp,
-                                brush = Brush.linearGradient(
-                                    listOf(
-                                        Color(0xFFF59E0B).copy(alpha = 0.7f),
-                                        Color(0xFF38BDF8).copy(alpha = 0.4f),
-                                        Color(0xFFF59E0B).copy(alpha = 0.7f)
-                                    )
-                                ),
-                                shape = RoundedCornerShape(19.dp)
-                            )
-                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Main Dynamic Island pill (mock media playing so the split circular bubble appears beside it)
+                        Row(
+                            modifier = Modifier
+                                .size(width = 124.dp, height = 38.dp)
+                                .clip(RoundedCornerShape(19.dp))
+                                .background(Color(0xFF050608))
+                                .border(
+                                    width = 1.dp,
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFFF59E0B).copy(alpha = 0.7f),
+                                            Color(0xFF38BDF8).copy(alpha = 0.4f),
+                                            Color(0xFFF59E0B).copy(alpha = 0.7f)
+                                        )
+                                    ),
+                                    shape = RoundedCornerShape(19.dp)
+                                )
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFFF97316), Color(0xFF7C3AED))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            AudioVisualizerBars(
+                                isPlaying = !reducedMotion,
+                                tint = Color(0xFFF59E0B),
+                                barCount = 4,
+                                maxHeight = 14.dp
+                            )
+                        }
+
+                        // Circular Charging Bubble right beside the pill (exact split-island position)
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFFF97316), Color(0xFF7C3AED))
-                                    )
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (selectedStyle == ChargingAnimationStyle.CLASSIC_BOLT) {
+                                        Modifier
+                                            .background(Color(0xFF050608))
+                                            .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.65f), CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
+                            ChargingAnimationOrb(
+                                style = selectedStyle,
+                                batteryPercent = previewPercent,
+                                isFastCharging = true,
+                                size = 38.dp,
+                                useBanglaNumerals = useBanglaNumerals,
+                                reducedMotion = reducedMotion,
+                                showPercentText = true,
+                                classicBoltTint = Color(0xFFF59E0B)
                             )
                         }
-                        AudioVisualizerBars(
-                            isPlaying = !reducedMotion,
-                            tint = Color(0xFFF59E0B),
-                            barCount = 4,
-                            maxHeight = 14.dp
-                        )
-                    }
-
-                    // Circular Charging Bubble right beside the pill (exact split-island position)
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .then(
-                                if (selectedStyle == ChargingAnimationStyle.CLASSIC_BOLT) {
-                                    Modifier
-                                        .background(Color(0xFF050608))
-                                        .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.65f), CircleShape)
-                                } else {
-                                    Modifier
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ChargingAnimationOrb(
-                            style = selectedStyle,
-                            batteryPercent = previewPercent,
-                            isFastCharging = true,
-                            size = 38.dp,
-                            useBanglaNumerals = useBanglaNumerals,
-                            reducedMotion = reducedMotion,
-                            showPercentText = true,
-                            classicBoltTint = Color(0xFFF59E0B)
-                        )
                     }
                 }
             }
 
-            // Magnified Spotlight Orb + Selected Style Metadata + Live Test Button
+            // Magnified Spotlight Orb / Capsule + Selected Style Metadata + Live Test Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -179,21 +192,36 @@ fun ChargingAnimationLivePlayground(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(84.dp)
+                        .size(
+                            width = if (selectedStyle.isFullPillStyle) 128.dp else 84.dp,
+                            height = 84.dp
+                        )
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xFF0B0E14))
                         .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    ChargingAnimationOrb(
-                        style = selectedStyle,
-                        batteryPercent = previewPercent,
-                        isFastCharging = true,
-                        size = 70.dp,
-                        useBanglaNumerals = useBanglaNumerals,
-                        reducedMotion = reducedMotion,
-                        showPercentText = true
-                    )
+                    if (selectedStyle.isFullPillStyle) {
+                        IridescentGlassChargingCapsule(
+                            batteryPercent = previewPercent,
+                            cornerRadius = 21.dp,
+                            outerGlowPadding = 6.dp,
+                            useBanglaNumerals = useBanglaNumerals,
+                            reducedMotion = reducedMotion,
+                            showCenterPercent = true,
+                            modifier = Modifier.size(width = 116.dp, height = 52.dp)
+                        )
+                    } else {
+                        ChargingAnimationOrb(
+                            style = selectedStyle,
+                            batteryPercent = previewPercent,
+                            isFastCharging = true,
+                            size = 70.dp,
+                            useBanglaNumerals = useBanglaNumerals,
+                            reducedMotion = reducedMotion,
+                            showPercentText = true
+                        )
+                    }
                 }
 
                 Column(
@@ -329,15 +357,39 @@ fun ChargingAnimationStyleCard(
                 .background(Color(0xFF0A0D12)),
             contentAlignment = Alignment.Center
         ) {
-            ChargingAnimationOrb(
-                style = style,
-                batteryPercent = previewPercent,
-                isFastCharging = true,
-                size = 64.dp,
-                useBanglaNumerals = useBanglaNumerals,
-                reducedMotion = reducedMotion,
-                showPercentText = true
-            )
+            if (style.isFullPillStyle) {
+                IridescentGlassChargingCapsule(
+                    batteryPercent = previewPercent,
+                    cornerRadius = 19.dp,
+                    outerGlowPadding = 5.dp,
+                    useBanglaNumerals = useBanglaNumerals,
+                    reducedMotion = reducedMotion,
+                    showCenterPercent = true,
+                    modifier = Modifier.size(width = 122.dp, height = 46.dp)
+                )
+                Text(
+                    text = stringResource(R.string.charging_anim_full_pill_badge),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(accent.copy(alpha = 0.30f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            } else {
+                ChargingAnimationOrb(
+                    style = style,
+                    batteryPercent = previewPercent,
+                    isFastCharging = true,
+                    size = 64.dp,
+                    useBanglaNumerals = useBanglaNumerals,
+                    reducedMotion = reducedMotion,
+                    showPercentText = true
+                )
+            }
             if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,

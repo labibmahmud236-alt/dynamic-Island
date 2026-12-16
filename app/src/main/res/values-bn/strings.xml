@@ -280,4 +280,5 @@
     <string name="charging_anim_preview_level">ব্যাটারি পার্সেন্ট প্রিভিউ</string>
     <string name="charging_anim_test_live">আইল্যান্ডে প্রিভিউ দেখুন</string>
     <string name="charging_anim_gallery_hint">%1$dটি চার্জিং বাবল স্টাইল থেকে পছন্দেরটি বাছুন — ফোন চার্জে লাগালেই সাথে সাথে এটি অ্যানিমেট হবে</string>
+    <string name="charging_anim_full_pill_badge">ফুল পিল</string>
 </resources>

@@ -75,7 +75,11 @@ enum class ChargingAnimationStyle(
     NEOMORPHIC_AURORA_ORB("Neomorphic Aura", "Minimal white disc with orbiting pastel aurora"),
     ULTRAVIOLET_NEON_ARC("Ultraviolet Glow", "Crisp white orb with obsidian-to-magenta arc"),
     MONOCHROME_INK_WAVE("Monochrome Ink", "Editorial B&W ink wave with inverted serif %"),
-    IRIDESCENT_LIQUID_GLASS("Iridescent Glass", "Holographic liquid wave, bubbles & live %")
+    IRIDESCENT_LIQUID_GLASS("Iridescent Glass", "Full Dynamic Island glass capsule with rising liquid & live %");
+
+    /** True for designs that fill the entire main Dynamic Island capsule pill instead of a separate circular bubble. */
+    val isFullPillStyle: Boolean
+        get() = this == IRIDESCENT_LIQUID_GLASS
 }
 
 @Serializable

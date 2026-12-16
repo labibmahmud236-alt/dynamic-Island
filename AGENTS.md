@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.25` (`versionCode = 26`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.26` (`versionCode = 27`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -77,7 +77,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 ### Floating Overlay Engine (`overlay/`)
 - `OverlayWindowHost.kt` — **Critical!** Manages WindowManager windows (`islandRootContainer` + optional `statusBarView`), `TYPE_ACCESSIBILITY_OVERLAY` vs `TYPE_APPLICATION_OVERLAY`, `computeOverlayTopY()`, `fitInsetsTypes = 0`, `FLAG_BLUR_BEHIND` OEM fallback, `ensureHealthy()` self-healing watchdog, and `IslandHostRootContainer` (native Android `View` `MotionEvent` tap/double-tap/long-press/swipe recognizer for collapsed states).
 - `DynamicIslandOverlayContent.kt` — Collapsed pill, split live-activity bubble, notification banner, expanded activity/media/call/quick-controls cards, and `computeTargetIslandBoxSize()`.
-- `ChargingBubbleAnimations.kt` — Procedural Jetpack Compose Canvas renderer (`ChargingAnimationOrb`) for all 10 selectable Charging Bubble Animation styles (Classic Bolt + 9 animated orb/ring/liquid/glass designs) wired into split charging bubble, compact charging pill, and expanded charging card.
+- `ChargingBubbleAnimations.kt` — Procedural Jetpack Compose Canvas renderer (`ChargingAnimationOrb` + full-pill `IridescentGlassChargingCapsule` + `shouldShowSecondaryBubble`) for all 10 selectable Charging Animation styles (9 circular bubble styles + full Dynamic Island Iridescent Liquid Glass Capsule) wired across split bubble, compact pill, expanded card, and `OverlayWindowHost`.
 - `StatusBarOverlayContent.kt` & `BatteryIconStyles.kt` — Optional custom status bar (time, DL/UL speed, dual-SIM, Wi-Fi, 10 battery styles).
 - `IslandThemeEffects.kt` — 9 Dynamic Island border/surface visual effects (Gradient Border, Neon Glow, Glass Blur, AMOLED Adaptive, Material You, etc.).
 - `OverlayLifecycleOwner.kt` — Custom `LifecycleOwner` / `ViewModelStoreOwner` / `SavedStateRegistryOwner` for Compose inside WindowManager overlays.

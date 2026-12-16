@@ -2065,5 +2065,52 @@ class IslandCoreUnitTests {
             com.island.dynamic.domain.model.ChargingAnimationStyle.IRIDESCENT_LIQUID_GLASS,
             decoded.chargingAnimationStyle
         )
+
+        // Full-pill vs circular bubble classification
+        assertTrue(com.island.dynamic.domain.model.ChargingAnimationStyle.IRIDESCENT_LIQUID_GLASS.isFullPillStyle)
+        assertEquals(1, allStyles.count { it.isFullPillStyle })
+        assertFalse(com.island.dynamic.domain.model.ChargingAnimationStyle.EMERALD_LIQUID_ORB.isFullPillStyle)
+
+        // shouldShowSecondaryBubble hides the separate circular charging bubble ONLY for full-pill style
+        val chargingItem = LiveActivityItem.ChargingActivity(batteryPercent = 65, isCharging = true, isFastCharging = true)
+        val timerItem = LiveActivityItem.TimerActivity(
+            id = "t1",
+            title = "Timer",
+            remainingMs = 60_000L,
+            totalMs = 60_000L,
+            isPaused = false
+        )
+        val stateFullPillCharging = IslandUiState(
+            presentationMode = IslandPresentationMode.COMPACT_ACTIVITY,
+            secondaryActivity = chargingItem,
+            settings = IslandSettings(chargingAnimationStyle = com.island.dynamic.domain.model.ChargingAnimationStyle.IRIDESCENT_LIQUID_GLASS)
+        )
+        assertFalse(com.island.dynamic.overlay.shouldShowSecondaryBubble(stateFullPillCharging))
+
+        val stateCircularCharging = stateFullPillCharging.copy(
+            settings = IslandSettings(chargingAnimationStyle = com.island.dynamic.domain.model.ChargingAnimationStyle.EMERALD_LIQUID_ORB)
+        )
+        assertTrue(com.island.dynamic.overlay.shouldShowSecondaryBubble(stateCircularCharging))
+
+        val stateFullPillTimer = stateFullPillCharging.copy(secondaryActivity = timerItem)
+        assertTrue(com.island.dynamic.overlay.shouldShowSecondaryBubble(stateFullPillTimer))
+
+        // Center punch-hole camera cutout guard
+        val centerCutout = CutoutGeometry(
+            hasCutout = true,
+            centerXpx = 540f,
+            topYpx = 18f,
+            widthPx = 64f,
+            heightPx = 64f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            statusBarHeightPx = 96,
+            density = 3f
+        )
+        assertTrue(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout, IslandSettings(), isPreviewMode = false))
+        assertFalse(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout, IslandSettings(), isPreviewMode = true))
+        assertFalse(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout.copy(hasCutout = false), IslandSettings(), isPreviewMode = false))
+        assertFalse(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout.copy(centerXpx = 120f), IslandSettings(), isPreviewMode = false))
+        assertFalse(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout, IslandSettings(offsetYDp = 18f), isPreviewMode = false))
     }
 }

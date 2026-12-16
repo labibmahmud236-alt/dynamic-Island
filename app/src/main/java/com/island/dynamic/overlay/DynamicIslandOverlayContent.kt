@@ -102,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -275,8 +276,17 @@ fun DynamicIslandSurface(
         label = "island_corner"
     )
 
-    val showSecondaryBubble = mode == IslandPresentationMode.COMPACT_ACTIVITY &&
-        uiState.secondaryActivity != null
+    val showSecondaryBubble = shouldShowSecondaryBubble(uiState)
+    val activeChargingActivity = (uiState.primaryActivity as? LiveActivityItem.ChargingActivity)
+        ?: (uiState.secondaryActivity as? LiveActivityItem.ChargingActivity)
+    val isFullPillIridescentCharging = mode == IslandPresentationMode.COMPACT_ACTIVITY &&
+        settings.chargingAnimationStyle.isFullPillStyle &&
+        activeChargingActivity != null
+    val avoidCenterCutout = isCenterCameraCutoutOverPill(
+        cutout = uiState.cutout,
+        settings = settings,
+        isPreviewMode = isPreviewMode
+    )
 
     val latestCallbacks by rememberUpdatedState(callbacks)
     val latestSettings by rememberUpdatedState(settings)
@@ -420,12 +430,29 @@ fun DynamicIslandSurface(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val pillCorner = animCorner.coerceAtLeast(0.dp)
             Box(
                 modifier = Modifier
                     .size(width = animWidth.coerceAtLeast(1.dp), height = animHeight.coerceAtLeast(1.dp))
-                    .islandVisualDecor(visuals = visuals, cornerRadius = animCorner.coerceAtLeast(0.dp))
+                    .then(
+                        if (isFullPillIridescentCharging) {
+                            Modifier.clip(RoundedCornerShape(pillCorner))
+                        } else {
+                            Modifier.islandVisualDecor(visuals = visuals, cornerRadius = pillCorner)
+                        }
+                    )
                     .then(if (expandTouchHitZone) Modifier else gestureMod)
             ) {
+            if (isFullPillIridescentCharging && activeChargingActivity != null) {
+                IridescentGlassChargingCapsule(
+                    batteryPercent = activeChargingActivity.batteryPercent,
+                    cornerRadius = pillCorner,
+                    useBanglaNumerals = settings.useBanglaNumerals,
+                    reducedMotion = settings.reducedMotion,
+                    showCenterPercent = uiState.primaryActivity is LiveActivityItem.ChargingActivity && !avoidCenterCutout,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
@@ -446,7 +473,8 @@ fun DynamicIslandSurface(
                         settings = settings,
                         visuals = visuals,
                         compactWidthDp = targetWidth.value,
-                        compactHeightDp = targetHeight.value
+                        compactHeightDp = targetHeight.value,
+                        avoidCenterCutout = avoidCenterCutout
                     )
 
                     IslandPresentationMode.BANNER -> NotificationBannerContent(
@@ -661,7 +689,8 @@ private fun CompactActivityContent(
     settings: IslandSettings,
     visuals: ResolvedIslandVisuals,
     compactWidthDp: Float = 112f,
-    compactHeightDp: Float = 34f
+    compactHeightDp: Float = 34f,
+    avoidCenterCutout: Boolean = false
 ) {
     if (activity == null) {
         IdlePillContent(privacy, settings.showPrivacyDots)
@@ -787,7 +816,34 @@ private fun CompactActivityContent(
             is LiveActivityItem.ChargingActivity -> {
                 val style = settings.chargingAnimationStyle
                 val accent = chargingStyleAccentColor(style, activity.isFastCharging)
-                if (style != ChargingAnimationStyle.CLASSIC_BOLT) {
+                if (style.isFullPillStyle) {
+                    // Full-pill Iridescent Glass Capsule: the liquid fills the entire Dynamic Island pill.
+                    // When no physical center punch-hole blocks the center, the capsule draws centered % itself;
+                    // when a hardware center camera cutout sits under the center, frame crisp snow-white bolt + % around it.
+                    if (avoidCenterCutout) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(iconSize)
+                        )
+                        if (showRightSlot) {
+                            Text(
+                                text = Formatters.toBanglaNumeralsIfNeeded("${activity.batteryPercent}%", settings.useBanglaNumerals),
+                                color = Color.White,
+                                fontSize = (compactTextSize * 1.05f).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                style = TextStyle(
+                                    shadow = Shadow(
+                                        color = Color(0xCC04060C),
+                                        blurRadius = 6f
+                                    )
+                                )
+                            )
+                        }
+                    }
+                } else if (style != ChargingAnimationStyle.CLASSIC_BOLT) {
                     val orbSize = (compactHeightDp - 4f).coerceIn(22f, 34f).dp
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ChargingAnimationOrb(
@@ -1604,7 +1660,17 @@ private fun ExpandedChargingContent(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (style != ChargingAnimationStyle.CLASSIC_BOLT) {
+            if (style.isFullPillStyle) {
+                IridescentGlassChargingCapsule(
+                    batteryPercent = charging.batteryPercent,
+                    cornerRadius = 22.dp,
+                    outerGlowPadding = 5.dp,
+                    useBanglaNumerals = settings.useBanglaNumerals,
+                    reducedMotion = settings.reducedMotion,
+                    showCenterPercent = true,
+                    modifier = Modifier.size(width = 122.dp, height = 52.dp)
+                )
+            } else if (style != ChargingAnimationStyle.CLASSIC_BOLT) {
                 ChargingAnimationOrb(
                     style = style,
                     batteryPercent = charging.batteryPercent,
