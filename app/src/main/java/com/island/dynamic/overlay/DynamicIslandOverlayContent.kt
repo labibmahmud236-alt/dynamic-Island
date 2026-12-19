@@ -620,39 +620,57 @@ fun computeTargetIslandBoxSize(
             Triple((compactW * scaleFactor).dp, (compactH * scaleFactor).dp, compactCorner.dp)
         }
         IslandPresentationMode.BANNER -> {
-            // Spans full top width covering both left & right status corners cleanly like iOS
-            Triple(screenMaxWidthDp.dp, 76.dp, 38.dp)
+            // In portrait, span the full top width like iOS; in landscape, cap to a sleek top-center pill
+            // so notifications never stretch end-to-end across a video player.
+            val isLandscapeBanner = !isPreviewMode && uiState.statusBar.isLandscape
+            if (isLandscapeBanner) {
+                Triple(minOf(screenMaxWidthDp, 388f).dp, 68.dp, 34.dp)
+            } else {
+                Triple(screenMaxWidthDp.dp, 76.dp, 38.dp)
+            }
         }
         IslandPresentationMode.EXPANDED_ACTIVITY -> {
+            val isLandscapeExp = !isPreviewMode && uiState.statusBar.isLandscape
             val isCall = uiState.primaryActivity is LiveActivityItem.CallActivity
-            val w = maxOf(settings.expandedWidthDp, screenMaxWidthDp * 0.96f).coerceAtMost(screenMaxWidthDp)
+            val maxCardW = if (isLandscapeExp) minOf(screenMaxWidthDp, 420f) else screenMaxWidthDp
+            val w = maxOf(settings.expandedWidthDp, maxCardW * 0.96f).coerceAtMost(maxCardW)
+            val screenHdp = (cutout.screenHeightPx / density).takeIf { it > 100f } ?: 780f
             val h = when (uiState.primaryActivity) {
                 is LiveActivityItem.MediaActivity -> maxOf(settings.expandedHeightDp, 238f)
                 is LiveActivityItem.CallActivity -> 82f
                 is LiveActivityItem.ChargingActivity -> 120f
                 else -> settings.expandedHeightDp.coerceIn(136f, 240f)
-            }
+            }.coerceAtMost((screenHdp - 32f).coerceAtLeast(82f))
             val corner = if (isCall) 41f else settings.cornerRadiusDp.coerceAtLeast(32f)
-            Triple(if (isCall) screenMaxWidthDp.dp else w.dp, h.dp, corner.dp)
+            Triple(if (isCall) maxCardW.dp else w.dp, h.dp, corner.dp)
         }
         IslandPresentationMode.EXPANDED_QUICK_CONTROLS -> {
-            val w = maxOf(settings.expandedWidthDp, screenMaxWidthDp * 0.96f).coerceAtMost(screenMaxWidthDp)
-            Triple(w.dp, 290.dp, settings.cornerRadiusDp.coerceAtLeast(32f).dp)
+            val isLandscapeExp = !isPreviewMode && uiState.statusBar.isLandscape
+            val maxCardW = if (isLandscapeExp) minOf(screenMaxWidthDp, 420f) else screenMaxWidthDp
+            val w = maxOf(settings.expandedWidthDp, maxCardW * 0.96f).coerceAtMost(maxCardW)
+            val screenHdp = (cutout.screenHeightPx / density).takeIf { it > 100f } ?: 780f
+            val h = 290f.coerceAtMost((screenHdp - 32f).coerceAtLeast(200f))
+            Triple(w.dp, h.dp, settings.cornerRadiusDp.coerceAtLeast(32f).dp)
         }
         IslandPresentationMode.NOTIFICATION_CENTER -> {
-            val w = maxOf(settings.expandedWidthDp, screenMaxWidthDp * 0.96f).coerceAtMost(screenMaxWidthDp)
+            val isLandscapeExp = !isPreviewMode && uiState.statusBar.isLandscape
+            val maxCardW = if (isLandscapeExp) minOf(screenMaxWidthDp, 420f) else screenMaxWidthDp
+            val w = maxOf(settings.expandedWidthDp, maxCardW * 0.96f).coerceAtMost(maxCardW)
+            val screenHdp = (cutout.screenHeightPx / density).takeIf { it > 100f } ?: 780f
             val count = uiState.notifications.size
             val h = when {
                 count == 0 -> 132f
                 count == 1 -> 186f
                 else -> 324f
-            }
+            }.coerceAtMost((screenHdp - 32f).coerceAtLeast(132f))
             Triple(w.dp, h.dp, settings.cornerRadiusDp.coerceAtLeast(32f).dp)
         }
         IslandPresentationMode.EXPANDED_HUB -> {
-            val w = maxOf(settings.expandedWidthDp, screenMaxWidthDp * 0.96f).coerceAtMost(screenMaxWidthDp)
+            val isLandscapeExp = !isPreviewMode && uiState.statusBar.isLandscape
+            val maxCardW = if (isLandscapeExp) minOf(screenMaxWidthDp, 440f) else screenMaxWidthDp
+            val w = maxOf(settings.expandedWidthDp, maxCardW * 0.96f).coerceAtMost(maxCardW)
             val screenHdp = (cutout.screenHeightPx / density).takeIf { it > 100f } ?: 780f
-            val h = if (isPreviewMode) 360f else (screenHdp - 96f).coerceIn(340f, 470f)
+            val h = if (isPreviewMode) 360f else (screenHdp - if (isLandscapeExp) 40f else 96f).coerceIn(280f, 470f)
             Triple(w.dp, h.dp, 26.dp)
         }
     }

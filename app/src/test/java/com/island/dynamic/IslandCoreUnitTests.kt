@@ -2113,4 +2113,105 @@ class IslandCoreUnitTests {
         assertFalse(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout.copy(centerXpx = 120f), IslandSettings(), isPreviewMode = false))
         assertFalse(com.island.dynamic.overlay.isCenterCameraCutoutOverPill(centerCutout, IslandSettings(offsetYDp = 18f), isPreviewMode = false))
     }
+
+    @Test
+    fun `landscape cutout rejection fullscreen auto hide and dismiss scrim back interception work cleanly`() {
+        // 1. CutoutDetector rejects side punch-hole rotated to left/right edge in landscape
+        assertTrue(
+            CutoutDetector.isValidTopCutoutCandidate(
+                top = 18, bottom = 82, left = 508, right = 572,
+                screenW = 1080, screenH = 2400, statusBarH = 96
+            )
+        )
+        // Rotated left-edge punch-hole in landscape (y ≈ screenH / 2) MUST be rejected
+        assertFalse(
+            CutoutDetector.isValidTopCutoutCandidate(
+                top = 508, bottom = 572, left = 18, right = 82,
+                screenW = 2400, screenH = 1080, statusBarH = 96
+            )
+        )
+        // Rotated right-edge punch-hole in landscape MUST also be rejected
+        assertFalse(
+            CutoutDetector.isValidTopCutoutCandidate(
+                top = 490, bottom = 560, left = 2310, right = 2380,
+                screenW = 2400, screenH = 1080, statusBarH = 96
+            )
+        )
+
+        // 2. Fullscreen detection allows side camera cutout inset in landscape videos
+        assertTrue(
+            com.island.dynamic.system.accessibility.IslandAccessibilityService.isFullscreenAppBounds(
+                top = 0, width = 2160, height = 1080,
+                screenW = 2400, screenH = 1080, statusBarH = 96,
+                isLandscape = true, hasTopSystemStatusWindow = false
+            )
+        )
+        assertFalse(
+            com.island.dynamic.system.accessibility.IslandAccessibilityService.isFullscreenAppBounds(
+                top = 0, width = 2400, height = 1080,
+                screenW = 2400, screenH = 1080, statusBarH = 96,
+                isLandscape = true, hasTopSystemStatusWindow = true
+            )
+        )
+        assertFalse(
+            com.island.dynamic.system.accessibility.IslandAccessibilityService.isFullscreenAppBounds(
+                top = 96, width = 1080, height = 2200,
+                screenW = 1080, screenH = 2400, statusBarH = 96,
+                isLandscape = false, hasTopSystemStatusWindow = false
+            )
+        )
+
+        // 3. Landscape BANNER stays sleek (<= 388dp) instead of stretching across the entire video
+        val landscapeCutout = CutoutGeometry(
+            hasCutout = false, centerXpx = 1200f, topYpx = 18f,
+            widthPx = 312f, heightPx = 90f,
+            screenWidthPx = 2400, screenHeightPx = 1080, statusBarHeightPx = 96, density = 3f
+        )
+        val bannerState = IslandUiState(
+            presentationMode = IslandPresentationMode.BANNER,
+            statusBar = com.island.dynamic.domain.model.StatusBarUiState(isLandscape = true),
+            cutout = landscapeCutout
+        )
+        val (bannerW, bannerH, _) = com.island.dynamic.overlay.computeTargetIslandBoxSize(bannerState, isPreviewMode = false)
+        assertTrue("Landscape banner width should be <= 388dp, got $bannerW", bannerW.value <= 388f)
+        assertEquals(68f, bannerH.value, 0.01f)
+
+        // 4. Fullscreen auto-hide hides IDLE, media pill, and non-call banners, while keeping calls & expanded UI
+        val mediaItem = LiveActivityItem.MediaActivity(
+            packageName = "com.test", appName = "Music", title = "Song", artist = "Artist",
+            isPlaying = true, positionMs = 0L, durationMs = 100_000L
+        )
+        val callItem = LiveActivityItem.CallActivity(
+            callerName = "Ali", callerNumber = "017", isIncoming = true, isOngoing = false, startedAtMs = 0L
+        )
+        val fsBase = IslandUiState(
+            statusBar = com.island.dynamic.domain.model.StatusBarUiState(isFullscreenApp = true, isLandscape = true),
+            settings = IslandSettings(autoHideFullscreen = true)
+        )
+        assertTrue(com.island.dynamic.overlay.shouldHideInFullscreen(fsBase.copy(presentationMode = IslandPresentationMode.IDLE)))
+        assertTrue(com.island.dynamic.overlay.shouldHideInFullscreen(fsBase.copy(presentationMode = IslandPresentationMode.COMPACT_ACTIVITY, primaryActivity = mediaItem)))
+        assertTrue(com.island.dynamic.overlay.shouldHideInFullscreen(fsBase.copy(presentationMode = IslandPresentationMode.BANNER)))
+        assertFalse(com.island.dynamic.overlay.shouldHideInFullscreen(fsBase.copy(presentationMode = IslandPresentationMode.COMPACT_ACTIVITY, primaryActivity = callItem)))
+        assertFalse(com.island.dynamic.overlay.shouldHideInFullscreen(fsBase.copy(presentationMode = IslandPresentationMode.EXPANDED_HUB)))
+        assertFalse(com.island.dynamic.overlay.shouldHideInFullscreen(fsBase.copy(settings = IslandSettings(autoHideFullscreen = false), presentationMode = IslandPresentationMode.COMPACT_ACTIVITY, primaryActivity = mediaItem)))
+
+        // 5. Dismiss scrim & Back interception policies
+        assertFalse(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.IDLE)))
+        assertFalse(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.COMPACT_ACTIVITY)))
+        assertFalse(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.BANNER)))
+        assertTrue(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_ACTIVITY)))
+        assertTrue(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_QUICK_CONTROLS)))
+        assertTrue(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.NOTIFICATION_CENTER)))
+        assertTrue(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = false)))
+        assertFalse(com.island.dynamic.overlay.shouldUseDismissScrim(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = true)))
+
+        assertTrue(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_ACTIVITY)))
+        assertTrue(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_QUICK_CONTROLS)))
+        assertTrue(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.NOTIFICATION_CENTER)))
+        assertTrue(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = false, activeHubTool = HubToolId.OVERVIEW)))
+        assertFalse(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = true, activeHubTool = HubToolId.OVERVIEW)))
+        // Song Finder without keyboard stays non-focusable so Reels/TikTok/YouTube audio doesn't auto-pause
+        assertFalse(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = false, activeHubTool = HubToolId.SONG_FINDER, hubKeyboardRequested = false)))
+        assertTrue(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = false, activeHubTool = HubToolId.SONG_FINDER, hubKeyboardRequested = true)))
+    }
 }

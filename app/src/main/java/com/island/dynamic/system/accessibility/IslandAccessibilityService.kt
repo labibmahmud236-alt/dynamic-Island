@@ -258,10 +258,17 @@ class IslandAccessibilityService : AccessibilityService() {
                     }.getOrNull()
                 }
                 win.getBoundsInScreen(rectBuffer)
-                val coversTop = rectBuffer.top <= 2
-                val coversFullWidth = rectBuffer.width() >= (screenW - 8)
-                val coversFullHeight = rectBuffer.height() >= (screenH - statusBarH / 2)
-                if (coversTop && coversFullWidth && coversFullHeight && !hasTopSystemStatusWindow) {
+                if (isFullscreenAppBounds(
+                        top = rectBuffer.top,
+                        width = rectBuffer.width(),
+                        height = rectBuffer.height(),
+                        screenW = screenW,
+                        screenH = screenH,
+                        statusBarH = statusBarH,
+                        isLandscape = isLandscape,
+                        hasTopSystemStatusWindow = hasTopSystemStatusWindow
+                    )
+                ) {
                     fullscreenDetected = true
                 }
             }
@@ -548,6 +555,33 @@ class IslandAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var activeInstance: IslandAccessibilityService? = null
+
+        /**
+         * Pure helper deciding whether an application window represents fullscreen media/game playback.
+         * In landscape, video players often exclude the rotated side camera-cutout safe inset
+         * (up to ~16% of screen width), so we allow that horizontal margin while keeping strict
+         * top-edge & vertical coverage checks.
+         */
+        internal fun isFullscreenAppBounds(
+            top: Int,
+            width: Int,
+            height: Int,
+            screenW: Int,
+            screenH: Int,
+            statusBarH: Int,
+            isLandscape: Boolean,
+            hasTopSystemStatusWindow: Boolean
+        ): Boolean {
+            if (hasTopSystemStatusWindow || screenW <= 0 || screenH <= 0) return false
+            val coversTop = top <= 4
+            val coversFullHeight = height >= (screenH - maxOf(statusBarH / 2, 12))
+            val coversFullWidth = if (isLandscape) {
+                width >= (screenW * 0.84f).toInt()
+            } else {
+                width >= (screenW - 12)
+            }
+            return coversTop && coversFullWidth && coversFullHeight
+        }
 
         fun isRunning(): Boolean = activeInstance != null
 

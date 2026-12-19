@@ -113,10 +113,23 @@ class CutoutDetector @Inject constructor(
         if (rects.isEmpty()) return null
 
         val maxTopThreshold = maxOf(statusBarH * 2, screenH / 6)
-        val topCandidates = rects.filter { !it.isEmpty && it.top <= maxTopThreshold }
-        val pool = topCandidates.ifEmpty { rects.filterNot { it.isEmpty } }
+        val topCandidates = rects.filter {
+            !it.isEmpty && isValidTopCutoutCandidate(
+                top = it.top,
+                bottom = it.bottom,
+                left = it.left,
+                right = it.right,
+                screenW = screenW,
+                screenH = screenH,
+                statusBarH = statusBarH,
+                maxTopThreshold = maxTopThreshold
+            )
+        }
+        // NEVER fall back to a side cutout in landscape (it rotates to screenH / 2 on the left/right edge
+        // and would trap the Dynamic Island & notification banners across the middle of fullscreen videos!).
+        if (topCandidates.isEmpty()) return null
         // Pick candidate closest to top and horizontal center if multiple cutouts exist
-        return pool.minByOrNull { r ->
+        return topCandidates.minByOrNull { r ->
             r.top * 2 + abs(r.centerX() - screenW / 2)
         }
     }
@@ -130,6 +143,34 @@ class CutoutDetector @Inject constructor(
     )
 
     companion object {
+        /**
+         * Returns true only when a display cutout sits along the TOP edge (never a rotated
+         * side punch-hole in landscape, which would anchor the island vertically in mid-screen).
+         */
+        fun isValidTopCutoutCandidate(
+            top: Int,
+            bottom: Int,
+            left: Int,
+            right: Int,
+            screenW: Int,
+            screenH: Int,
+            statusBarH: Int,
+            maxTopThreshold: Int = maxOf(statusBarH * 2, screenH / 6)
+        ): Boolean {
+            if (right <= left || bottom <= top || screenW <= 0 || screenH <= 0) return false
+            if (top > maxTopThreshold) return false
+            val isLandscape = screenW > screenH
+            if (isLandscape) {
+                val centerY = (top + bottom) / 2f
+                val edgeMarginPx = (screenW * 0.14f).coerceAtLeast(statusBarH.toFloat())
+                // Reject side-edge punch-holes rotated to the left/right bezel in landscape
+                if (centerY > maxOf(statusBarH * 1.5f, screenH * 0.2f)) return false
+                if (left <= edgeMarginPx && centerY > statusBarH) return false
+                if (right >= screenW - edgeMarginPx && centerY > statusBarH) return false
+            }
+            return true
+        }
+
         /**
          * Computes the clamped top-left X coordinate (in pixels) for an island of [islandWidthPx]
          * anchored at the detected cutout center + user [offsetXDp]. Clamping guarantees that

@@ -10,10 +10,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -37,10 +40,12 @@ import com.island.dynamic.core.util.LocaleHelper
 import com.island.dynamic.data.repository.IslandStateCoordinator
 import com.island.dynamic.domain.model.CutoutGeometry
 import com.island.dynamic.domain.model.DoubleTapAction
+import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandPresentationMode
 import com.island.dynamic.domain.model.IslandScreenEdge
 import com.island.dynamic.domain.model.IslandUiState
 import com.island.dynamic.domain.model.LandscapeBehavior
+import com.island.dynamic.domain.model.LiveActivityItem
 import com.island.dynamic.system.accessibility.IslandAccessibilityService
 import com.island.dynamic.system.cutout.CutoutDetector
 import com.island.dynamic.tools.hub.ToolHubManager
@@ -87,9 +92,11 @@ class OverlayWindowHost @Inject constructor(
     private var islandLifecycle: OverlayLifecycleOwner? = null
 
     private var statusBarView: ComposeView? = null
+    private var dismissScrimView: DismissScrimView? = null
     private var islandRootContainer: IslandHostRootContainer? = null
 
     private var statusBarParams: WindowManager.LayoutParams? = null
+    private var dismissScrimParams: WindowManager.LayoutParams? = null
     private var islandParams: WindowManager.LayoutParams? = null
 
     private var stateCollectorJob: Job? = null
@@ -175,6 +182,9 @@ class OverlayWindowHost @Inject constructor(
         if (initialState.settings.statusBarEnabled) {
             mountStatusBarWindow(hostContext, wm, windowType, initialState)
         }
+        // Always mount the invisible click-absorbing scrim strictly BELOW islandRootContainer
+        // (and ABOVE statusBarView) so toggling expand/collapse never restacks or flickers!
+        mountDismissScrimWindow(hostContext, wm, windowType, initialState)
         val islandAdded = mountIslandWindow(hostContext, wm, windowType, initialState)
         if (!islandAdded) {
             detachInternal()
@@ -257,7 +267,11 @@ class OverlayWindowHost @Inject constructor(
         statusBarView?.let { v ->
             runCatching { wm?.removeViewImmediate(v) }
         }
+        dismissScrimView?.let { v ->
+            runCatching { wm?.removeViewImmediate(v) }
+        }
         islandRootContainer?.let { v ->
+            v.updateBackCallback(false)
             runCatching { wm?.removeViewImmediate(v) }
         }
 
@@ -265,10 +279,12 @@ class OverlayWindowHost @Inject constructor(
         islandLifecycle?.performDestroy()
 
         statusBarView = null
+        dismissScrimView = null
         islandRootContainer = null
         statusBarLifecycle = null
         islandLifecycle = null
         statusBarParams = null
+        dismissScrimParams = null
         islandParams = null
         windowManager = null
         hostContextRef = null
@@ -290,20 +306,95 @@ class OverlayWindowHost @Inject constructor(
     }
 
     /**
-     * Ensures [islandRootContainer] is ALWAYS stacked strictly ABOVE [statusBarView] in WindowManager
+     * Ensures strict WindowManager Z-order:
+     * `statusBarView` < `dismissScrimView` < `islandRootContainer`
      * whenever the optional custom status bar window is newly mounted on the same window type.
      */
     private fun restackIslandAboveStatusBar() {
         val wm = windowManager ?: return
+        val scrim = dismissScrimView
+        val scrimP = dismissScrimParams
         val container = islandRootContainer ?: return
         val params = islandParams ?: return
         if (!container.isAttachedToWindow) return
         runCatching {
+            if (scrim != null && scrimP != null && scrim.isAttachedToWindow) {
+                wm.removeViewImmediate(scrim)
+                wm.addView(scrim, scrimP)
+            }
             wm.removeViewImmediate(container)
             wm.addView(container, params)
         }.onFailure { err ->
-            crashLogger.logError("OverlayHost", "Failed to restack island above custom status bar", err)
+            crashLogger.logError("OverlayHost", "Failed to restack island above overlay layers", err)
             scope.launch { ensureHealthy(hostContextRef) }
+        }
+    }
+
+    private fun mountDismissScrimWindow(
+        hostContext: Context,
+        wm: WindowManager,
+        windowType: Int,
+        initialState: IslandUiState
+    ) {
+        val active = shouldUseDismissScrim(initialState)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            windowType,
+            buildDismissScrimFlags(active),
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            title = "DynamicIslandDismissScrim"
+            applyCutoutMode(this)
+        }
+        dismissScrimParams = params
+
+        val scrim = DismissScrimView(hostContext) {
+            if (SystemClock.elapsedRealtime() - lastExpandedAtMs < 220L) {
+                return@DismissScrimView
+            }
+            val st = coordinator.uiState.value
+            if (shouldUseDismissScrim(st)) {
+                coordinator.collapseToCompactOrIdle()
+            }
+        }.apply {
+            visibility = if (active) View.VISIBLE else View.GONE
+        }
+        dismissScrimView = scrim
+        runCatching { wm.addView(scrim, params) }
+            .onFailure { crashLogger.logError("OverlayHost", "Failed to add dismiss scrim window", it) }
+    }
+
+    private fun buildDismissScrimFlags(active: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (!active) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        return flags
+    }
+
+    private fun syncDismissScrim(wm: WindowManager, state: IslandUiState) {
+        val scrim = dismissScrimView ?: return
+        val scrimP = dismissScrimParams ?: return
+        if (!scrim.isAttachedToWindow) return
+
+        val active = shouldUseDismissScrim(state)
+        val targetFlags = buildDismissScrimFlags(active)
+        val targetVis = if (active) View.VISIBLE else View.GONE
+        if (scrimP.flags != targetFlags) {
+            scrimP.flags = targetFlags
+            runCatching { wm.updateViewLayout(scrim, scrimP) }
+        }
+        if (scrim.visibility != targetVis) {
+            scrim.visibility = targetVis
+        }
+        if (!active) {
+            scrim.resetTouchState()
         }
     }
 
@@ -458,17 +549,19 @@ class OverlayWindowHost @Inject constructor(
             context = hostContext,
             coordinator = coordinator,
             callbacks = callbacks,
+            onBackPressed = {
+                val st = coordinator.uiState.value
+                if (shouldInterceptBackForOverlay(st)) {
+                    coordinator.collapseToCompactOrIdle()
+                }
+            },
             onOutsideTouch = {
-                // Ignore synthetic ACTION_OUTSIDE emitted immediately during expand flag/focus transition
+                // Fallback for pinned/non-scrim expanded windows (never triggers while dismissScrimView is active)
                 if (SystemClock.elapsedRealtime() - lastExpandedAtMs < 400L) {
                     return@IslandHostRootContainer
                 }
                 val st = coordinator.uiState.value
-                val mode = st.presentationMode
-                if (mode != IslandPresentationMode.IDLE &&
-                    mode != IslandPresentationMode.COMPACT_ACTIVITY &&
-                    !(mode == IslandPresentationMode.EXPANDED_HUB && st.isHubPinned)
-                ) {
+                if (shouldUseDismissScrim(st)) {
                     coordinator.collapseToCompactOrIdle()
                 }
             }
@@ -521,9 +614,7 @@ class OverlayWindowHost @Inject constructor(
 
         val hideInLandscape = state.statusBar.isLandscape &&
             state.settings.landscapeBehavior == LandscapeBehavior.HIDE
-        val hideInFullscreen = state.settings.autoHideFullscreen &&
-            state.statusBar.isFullscreenApp &&
-            state.presentationMode == IslandPresentationMode.IDLE
+        val hideInFullscreen = shouldHideInFullscreen(state)
 
         val shouldShow = state.settings.serviceEnabled &&
             !hideInLandscape &&
@@ -532,6 +623,8 @@ class OverlayWindowHost @Inject constructor(
             (!state.statusBar.isDeviceLocked || state.settings.showOnLockScreen || state.settings.showOnAlwaysOnDisplay)
 
         container.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        syncDismissScrim(wm, state)
+        container.updateBackCallback(shouldShow && shouldInterceptBackForOverlay(state))
 
         // Only keep the optional Custom Status Bar window mounted when enabled, and guarantee
         // islandRootContainer is strictly stacked ABOVE it whenever it gets mounted.
@@ -710,10 +803,13 @@ class OverlayWindowHost @Inject constructor(
         // so opening Song Finder over Facebook Reels / TikTok / YouTube never steals window focus
         // and never auto-pauses the playing video!
         val keepNonFocusableForSongFinder = state.presentationMode == IslandPresentationMode.EXPANDED_HUB &&
-            state.activeHubTool == com.island.dynamic.domain.model.HubToolId.SONG_FINDER &&
+            state.activeHubTool == HubToolId.SONG_FINDER &&
             !state.hubKeyboardRequested
         val needsKeyboard = state.replyInputTargetKey != null ||
             (state.presentationMode == IslandPresentationMode.EXPANDED_HUB && !keepNonFocusableForSongFinder)
+        val interceptBack = shouldInterceptBackForOverlay(state)
+        val useDismissScrim = shouldUseDismissScrim(state)
+        val needsFocus = needsKeyboard || interceptBack
 
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -724,10 +820,10 @@ class OverlayWindowHost @Inject constructor(
         if (state.isKeepAwakeActive) {
             flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         }
-        if (!needsKeyboard) {
+        if (!needsFocus) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
-        if (isExpanded) {
+        if (isExpanded && !useDismissScrim) {
             flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
         if (state.settings.showOnLockScreen) {
@@ -797,17 +893,64 @@ class OverlayWindowHost @Inject constructor(
     )
 
     /**
+     * Full-screen invisible touch-absorbing backdrop window stacked strictly BELOW the expanded
+     * Dynamic Island. Consumes the entire `DOWN -> MOVE -> UP` sequence on outside taps so tapping
+     * empty space closes ONLY the Dynamic Island and NEVER clicks apps/icons underneath.
+     */
+    private class DismissScrimView(
+        context: Context,
+        private val onDismissTap: () -> Unit
+    ) : View(context) {
+        private var pendingDismiss = false
+
+        init {
+            // Near-invisible 1/255 alpha prevents OEM WindowManager hit-test skipping while looking transparent.
+            setBackgroundColor(0x01000000)
+            isClickable = true
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
+
+        fun resetTouchState() {
+            pendingDismiss = false
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent?): Boolean {
+            if (event == null) return false
+            return when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pendingDismiss = true
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> true
+                MotionEvent.ACTION_UP -> {
+                    if (pendingDismiss) {
+                        pendingDismiss = false
+                        onDismissTap()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    pendingDismiss = false
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    /**
      * Native WindowManager root view with direct hardware MotionEvent gesture recognition for
-     * collapsed island states (`IDLE` and `COMPACT_ACTIVITY`).
-     *
-     * Handling collapsed taps/swipes/long-presses directly on the native Android View guarantees
-     * 100% reliability around the top camera cutout without ever depending on Compose pointerInput
-     * coroutine state across lock/unlock, status-bar touch cancellations, or recompositions.
+     * collapsed island states (`IDLE` and `COMPACT_ACTIVITY`), plus Back-key / Predictive-Back
+     * interception when expanded so pressing Back closes ONLY the Dynamic Island without navigating
+     * back in the underlying app.
      */
     private class IslandHostRootContainer(
         context: Context,
         private val coordinator: IslandStateCoordinator,
         private val callbacks: IslandCallbacks,
+        private val onBackPressed: () -> Unit,
         private val onOutsideTouch: () -> Unit
     ) : FrameLayout(context) {
 
@@ -825,6 +968,52 @@ class OverlayWindowHost @Inject constructor(
         private var trackingDown = false
         private var longPressFired = false
         private var pendingSingleTap: Runnable? = null
+
+        private var backCallbackRegistered = false
+        private var backCallback: OnBackInvokedCallback? = null
+
+        init {
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        fun updateBackCallback(shouldIntercept: Boolean) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+            val dispatcher = findOnBackInvokedDispatcher() ?: return
+            if (shouldIntercept && !backCallbackRegistered) {
+                val cb = backCallback ?: OnBackInvokedCallback {
+                    onBackPressed()
+                }.also { backCallback = it }
+                runCatching {
+                    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+                    backCallbackRegistered = true
+                }
+            } else if (!shouldIntercept && backCallbackRegistered) {
+                val cb = backCallback
+                if (cb != null) {
+                    runCatching { dispatcher.unregisterOnBackInvokedCallback(cb) }
+                }
+                backCallbackRegistered = false
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            updateBackCallback(false)
+            super.onDetachedFromWindow()
+        }
+
+        override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+            if (event != null && event.keyCode == KeyEvent.KEYCODE_BACK) {
+                val st = coordinator.uiState.value
+                if (shouldInterceptBackForOverlay(st)) {
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                        onBackPressed()
+                    }
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(event)
+        }
 
         private val longPressRunnable = Runnable {
             if (!trackingDown || longPressFired || maxDist > tapSlopPx) return@Runnable
@@ -1017,3 +1206,56 @@ internal fun shouldAttachOverlayWindow(
 ): Boolean = serviceEnabled &&
     accessibilityActive &&
     windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+
+/**
+ * Hides idle pills, non-call compact pills, and non-call notification banners during fullscreen
+ * video/game apps so movies and landscape videos are never obstructed. Incoming calls and
+ * user-expanded panels remain visible.
+ */
+internal fun shouldHideInFullscreen(state: IslandUiState): Boolean {
+    if (!state.settings.autoHideFullscreen || !state.statusBar.isFullscreenApp) return false
+    return when (state.presentationMode) {
+        IslandPresentationMode.IDLE -> true
+        IslandPresentationMode.COMPACT_ACTIVITY ->
+            state.primaryActivity !is LiveActivityItem.CallActivity
+        IslandPresentationMode.BANNER ->
+            state.primaryActivity !is LiveActivityItem.CallActivity
+        else -> false
+    }
+}
+
+/**
+ * True when the expanded Dynamic Island should mount a full-screen invisible click-absorbing scrim
+ * underneath it so outside taps close ONLY the island and never leak through to apps underneath.
+ * Pinned Tool-Hub windows remain non-blocking so users can interact with background apps alongside them.
+ */
+internal fun shouldUseDismissScrim(state: IslandUiState): Boolean {
+    if (!state.settings.serviceEnabled) return false
+    return when (state.presentationMode) {
+        IslandPresentationMode.EXPANDED_ACTIVITY,
+        IslandPresentationMode.EXPANDED_QUICK_CONTROLS,
+        IslandPresentationMode.NOTIFICATION_CENTER -> true
+        IslandPresentationMode.EXPANDED_HUB -> !state.isHubPinned
+        else -> false
+    }
+}
+
+/**
+ * True when the overlay window should take focus and intercept hardware Back / Android 13–15
+ * predictive Back gestures so pressing Back closes ONLY the Dynamic Island without navigating back
+ * in the underlying app. Song Finder (without active keyboard) stays non-focusable so Reels/TikTok/YouTube
+ * audio does not auto-pause during recognition.
+ */
+internal fun shouldInterceptBackForOverlay(state: IslandUiState): Boolean {
+    if (!state.settings.serviceEnabled) return false
+    val isSongFinderNoKeyboard = state.presentationMode == IslandPresentationMode.EXPANDED_HUB &&
+        state.activeHubTool == HubToolId.SONG_FINDER &&
+        !state.hubKeyboardRequested
+    return when (state.presentationMode) {
+        IslandPresentationMode.EXPANDED_ACTIVITY,
+        IslandPresentationMode.EXPANDED_QUICK_CONTROLS,
+        IslandPresentationMode.NOTIFICATION_CENTER -> true
+        IslandPresentationMode.EXPANDED_HUB -> !state.isHubPinned && !isSongFinderNoKeyboard
+        else -> false
+    }
+}
