@@ -2214,4 +2214,76 @@ class IslandCoreUnitTests {
         assertFalse(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = false, activeHubTool = HubToolId.SONG_FINDER, hubKeyboardRequested = false)))
         assertTrue(com.island.dynamic.overlay.shouldInterceptBackForOverlay(IslandUiState(presentationMode = IslandPresentationMode.EXPANDED_HUB, isHubPinned = false, activeHubTool = HubToolId.SONG_FINDER, hubKeyboardRequested = true)))
     }
+
+    @Test
+    fun `remote wallpaper library catalog parser sanitizes ids builds cdn fallbacks and handles future categories`() {
+        val sampleJson = """
+            {
+              "version": 1,
+              "lastUpdated": "2026-12-19T20:38:50Z",
+              "categories": [
+                {"id": "abstract", "name": "Abstract", "count": 2},
+                {"id": "islamic", "name": "Islamic", "count": 1}
+              ],
+              "wallpapers": [
+                {
+                  "id": "abstract_001",
+                  "name": "Copper Curves",
+                  "category": "abstract",
+                  "thumbnail": "https://cdn.jsdelivr.net/gh/labibmahmud236-alt/my-wallpaper-library@main/wallpapers/thumbnails/abstract_001.webp",
+                  "image": "https://cdn.jsdelivr.net/gh/labibmahmud236-alt/my-wallpaper-library@main/wallpapers/full/abstract_001.webp",
+                  "width": 640,
+                  "height": 1390,
+                  "format": "webp"
+                },
+                {
+                  "id": "islamic_001",
+                  "name": "Crescent Glow",
+                  "category": "islamic",
+                  "image": "https://raw.githubusercontent.com/labibmahmud236-alt/my-wallpaper-library/main/wallpapers/full/islamic_001.jpg",
+                  "width": 1080,
+                  "height": 2400
+                },
+                {
+                  "id": "broken_no_image",
+                  "name": "Invalid"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val cat = com.island.dynamic.tools.capture.WallpaperController.parseRemoteCatalogJson(sampleJson)
+        assertEquals(1, cat.version)
+        assertEquals(2, cat.wallpapers.size)
+        assertEquals(2, cat.categories.size)
+
+        val w1 = cat.wallpapers[0]
+        assertEquals("abstract_001", w1.id)
+        assertEquals("Copper Curves", w1.title)
+        assertEquals("abstract", w1.category)
+        assertTrue(w1.isRemote)
+        assertEquals("webp", w1.format)
+        assertEquals(640, w1.width)
+        assertEquals(1390, w1.height)
+
+        val w2 = cat.wallpapers[1]
+        assertEquals("jpg", w2.format)
+        assertEquals(w2.sourceUrlOrPath, w2.thumbnailUrl)
+
+        // CDN <-> GitHub raw fallback derivation
+        val urlsFromCdn = com.island.dynamic.tools.capture.WallpaperController.buildCandidateImageUrls(w1.sourceUrlOrPath)
+        assertEquals(2, urlsFromCdn.size)
+        assertTrue(urlsFromCdn[0].startsWith("https://cdn.jsdelivr.net/"))
+        assertTrue(urlsFromCdn[1].startsWith("https://raw.githubusercontent.com/"))
+
+        val urlsFromRaw = com.island.dynamic.tools.capture.WallpaperController.buildCandidateImageUrls(w2.sourceUrlOrPath)
+        assertEquals(2, urlsFromRaw.size)
+        assertTrue(urlsFromRaw[0].startsWith("https://raw.githubusercontent.com/"))
+        assertTrue(urlsFromRaw[1].startsWith("https://cdn.jsdelivr.net/"))
+
+        // Safe filename sanitization prevents path traversal
+        assertEquals(".._.._etc_passwd", com.island.dynamic.tools.capture.WallpaperController.sanitizeWallpaperId("../../etc/passwd"))
+        assertEquals("webp", com.island.dynamic.tools.capture.WallpaperController.normalizeWallpaperFormat("exe", "https://example.com/a.bin"))
+        assertEquals("png", com.island.dynamic.tools.capture.WallpaperController.normalizeWallpaperFormat("", "https://example.com/pic.PNG?v=2"))
+    }
 }

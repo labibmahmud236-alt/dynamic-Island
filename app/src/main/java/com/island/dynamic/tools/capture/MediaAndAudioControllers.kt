@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -43,8 +44,10 @@ import com.island.dynamic.data.repository.SettingsRepository
 import com.island.dynamic.domain.model.CaptureMediaUi
 import com.island.dynamic.domain.model.LiveActivityItem
 import com.island.dynamic.domain.model.RecordingItemUi
+import com.island.dynamic.domain.model.RemoteWallpaperCatalog
 import com.island.dynamic.domain.model.ScreenTimeAppRow
 import com.island.dynamic.domain.model.WallpaperAutoSchedule
+import com.island.dynamic.domain.model.WallpaperCategoryUi
 import com.island.dynamic.domain.model.WallpaperFitMode
 import com.island.dynamic.domain.model.WallpaperItemUi
 import dagger.assisted.Assisted
@@ -63,6 +66,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -805,13 +811,221 @@ class WallpaperController @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val crashLogger: CrashLogger
 ) {
+    private val libraryRootDir by lazy {
+        File(context.filesDir, "wallpaper_library").apply { mkdirs() }
+    }
+    private val catalogCacheFile by lazy { File(libraryRootDir, "catalog.json") }
+    private val thumbsDir by lazy { File(libraryRootDir, "thumbs").apply { mkdirs() } }
+    private val downloadsDir by lazy { File(libraryRootDir, "downloads").apply { mkdirs() } }
+
+    @Volatile
+    private var memoryCatalog: RemoteWallpaperCatalog? = null
+
     val curatedWallpapers: List<WallpaperItemUi> = listOf(
-        WallpaperItemUi("obs_slate", "Obsidian Horizon", "Crest Studio (Bundled)", "curated://obsidian", false, 0xFF0F172A),
-        WallpaperItemUi("emerald_mist", "Emerald Mist", "Crest Studio (Bundled)", "curated://emerald", false, 0xFF064E3B),
-        WallpaperItemUi("sunset_coral", "Amber Eclipse", "Crest Studio (Bundled)", "curated://amber", false, 0xFF7C2D12),
-        WallpaperItemUi("indigo_aura", "Indigo Aura", "Crest Studio (Bundled)", "curated://indigo", false, 0xFF312E81),
-        WallpaperItemUi("nordic_paper", "Minimal Paper", "Crest Studio (Bundled)", "curated://paper", false, 0xFFE2E8F0)
+        WallpaperItemUi("obs_slate", "Obsidian Horizon", "Crest Studio (Bundled)", "curated://obsidian", false, 0xFF0F172A, category = "studio"),
+        WallpaperItemUi("emerald_mist", "Emerald Mist", "Crest Studio (Bundled)", "curated://emerald", false, 0xFF064E3B, category = "studio"),
+        WallpaperItemUi("sunset_coral", "Amber Eclipse", "Crest Studio (Bundled)", "curated://amber", false, 0xFF7C2D12, category = "studio"),
+        WallpaperItemUi("indigo_aura", "Indigo Aura", "Crest Studio (Bundled)", "curated://indigo", false, 0xFF312E81, category = "studio"),
+        WallpaperItemUi("nordic_paper", "Minimal Paper", "Crest Studio (Bundled)", "curated://paper", false, 0xFFE2E8F0, category = "studio")
     )
+
+    fun loadCachedCatalogSync(): RemoteWallpaperCatalog? {
+        memoryCatalog?.let { return it }
+        if (!catalogCacheFile.isFile) return null
+        val parsed = runCatching {
+            parseRemoteCatalogJson(catalogCacheFile.readText(Charsets.UTF_8))
+        }.getOrNull()
+        if (parsed != null && parsed.wallpapers.isNotEmpty()) {
+            memoryCatalog = parsed
+        }
+        return parsed
+    }
+
+    suspend fun fetchRemoteCatalog(forceRefresh: Boolean = false): Result<RemoteWallpaperCatalog> =
+        withContext(Dispatchers.IO) {
+            if (!forceRefresh) {
+                memoryCatalog?.let { if (it.wallpapers.isNotEmpty()) return@withContext Result.success(it) }
+            }
+            var lastError: Throwable? = null
+            for (url in REMOTE_CATALOG_URLS) {
+                val res = runCatching {
+                    val raw = downloadText(url, timeoutMs = 12_000)
+                    val catalog = parseRemoteCatalogJson(raw)
+                    if (catalog.wallpapers.isEmpty()) {
+                        error("Wallpaper catalog returned 0 items")
+                    }
+                    runCatching { catalogCacheFile.writeText(raw, Charsets.UTF_8) }
+                    memoryCatalog = catalog
+                    catalog
+                }
+                if (res.isSuccess) return@withContext res
+                lastError = res.exceptionOrNull()
+            }
+            // Offline fallback to last cached catalog.json
+            loadCachedCatalogSync()?.let { cached ->
+                if (cached.wallpapers.isNotEmpty()) {
+                    return@withContext Result.success(cached)
+                }
+            }
+            crashLogger.logError("Wallpaper", "Failed to fetch remote wallpaper catalog", lastError ?: Exception("Unknown"))
+            Result.failure(lastError ?: IllegalStateException("Could not load online wallpapers"))
+        }
+
+    fun getDownloadedFile(item: WallpaperItemUi): File? {
+        if (!item.isRemote && item.isLocalFile) {
+            val f = File(item.sourceUrlOrPath)
+            return if (f.isFile && f.length() > 0L) f else null
+        }
+        val safeId = sanitizeWallpaperId(item.id)
+        if (safeId.isBlank()) return null
+        val ext = normalizeWallpaperFormat(item.format, item.sourceUrlOrPath)
+        val exact = File(downloadsDir, "$safeId.$ext")
+        if (exact.isFile && exact.length() > 0L) return exact
+        return downloadsDir.listFiles()
+            ?.firstOrNull { it.isFile && it.length() > 0L && it.name.startsWith("$safeId.") }
+    }
+
+    fun isDownloaded(item: WallpaperItemUi): Boolean = getDownloadedFile(item) != null
+
+    fun downloadedFileSizeBytes(item: WallpaperItemUi): Long = getDownloadedFile(item)?.length() ?: 0L
+
+    fun totalDownloadedBytes(): Long =
+        downloadsDir.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(".part") }
+            ?.sumOf { it.length() } ?: 0L
+
+    fun listDownloadedWallpapers(): List<WallpaperItemUi> {
+        val knownBySafeId = loadCachedCatalogSync()
+            ?.wallpapers
+            ?.associateBy { sanitizeWallpaperId(it.id) }
+            .orEmpty()
+        val files = downloadsDir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        return files.map { file ->
+            val safeId = file.nameWithoutExtension
+            val matched = knownBySafeId[safeId]
+            if (matched != null) {
+                matched
+            } else {
+                WallpaperItemUi(
+                    id = safeId,
+                    title = safeId.replace('_', ' ').replaceFirstChar { it.uppercase(Locale.US) },
+                    photographer = "Downloaded",
+                    sourceUrlOrPath = file.absolutePath,
+                    isLocalFile = true,
+                    previewColorHex = 0xFF1F2937,
+                    category = "saved",
+                    isRemote = true,
+                    format = file.extension.lowercase(Locale.US)
+                )
+            }
+        }
+    }
+
+    suspend fun downloadWallpaper(item: WallpaperItemUi): Result<File> = withContext(Dispatchers.IO) {
+        if (!item.isRemote) {
+            return@withContext Result.failure(IllegalArgumentException("Only online wallpapers can be downloaded"))
+        }
+        getDownloadedFile(item)?.let { existing ->
+            return@withContext Result.success(existing)
+        }
+        runCatching {
+            val safeId = sanitizeWallpaperId(item.id).ifBlank { error("Invalid wallpaper ID") }
+            val ext = normalizeWallpaperFormat(item.format, item.sourceUrlOrPath)
+            val target = File(downloadsDir, "$safeId.$ext")
+            val part = File(downloadsDir, "$safeId.$ext.part")
+            val urls = buildCandidateImageUrls(item.sourceUrlOrPath)
+            var lastErr: Throwable? = null
+            var ok = false
+            for (u in urls) {
+                val attempt = runCatching {
+                    downloadBinaryToFile(u, part, timeoutMs = 25_000)
+                }
+                if (attempt.isSuccess && part.isFile && part.length() > 512L) {
+                    ok = true
+                    break
+                }
+                lastErr = attempt.exceptionOrNull()
+                runCatching { part.delete() }
+            }
+            if (!ok) {
+                throw lastErr ?: IllegalStateException("Download failed")
+            }
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            target
+        }.onFailure {
+            crashLogger.logError("Wallpaper", "Failed to download ${item.id}", it)
+        }
+    }
+
+    suspend fun deleteDownloadedWallpaper(item: WallpaperItemUi): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safeId = sanitizeWallpaperId(item.id)
+            if (safeId.isNotBlank()) {
+                downloadsDir.listFiles()
+                    ?.filter { it.isFile && (it.name.startsWith("$safeId.") || it.name == "$safeId.part") }
+                    ?.forEach { it.delete() }
+            }
+            getDownloadedFile(item)?.delete()
+            Unit
+        }
+    }
+
+    suspend fun clearAllDownloadedWallpapers(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val files = downloadsDir.listFiles()?.filter { it.isFile }.orEmpty()
+            var count = 0
+            files.forEach { f ->
+                if (f.delete() && !f.name.endsWith(".part")) count++
+            }
+            count
+        }
+    }
+
+    suspend fun loadThumbnailBitmap(item: WallpaperItemUi, maxW: Int = 240, maxH: Int = 360): Bitmap? =
+        withContext(Dispatchers.IO) {
+            if (!item.isRemote) {
+                return@withContext runCatching {
+                    renderWallpaperBitmap(item, maxW, maxH, WallpaperFitMode.FILL)
+                }.getOrNull()
+            }
+            // 1. Reuse already downloaded full wallpaper if present
+            getDownloadedFile(item)?.let { local ->
+                decodeSampledBitmapFromFile(local, maxW, maxH)?.let { return@withContext it }
+            }
+            // 2. Reuse cached tiny thumbnail (~3-29 KB)
+            val safeId = sanitizeWallpaperId(item.id)
+            val thumbFile = File(thumbsDir, "$safeId.webp")
+            if (thumbFile.isFile && thumbFile.length() > 128L) {
+                decodeSampledBitmapFromFile(thumbFile, maxW, maxH)?.let { return@withContext it }
+            }
+            // 3. Fetch thumbnail on-demand from jsDelivr / GitHub raw fallback
+            val primaryThumbUrl = item.thumbnailUrl.ifBlank { item.sourceUrlOrPath }
+            val candidates = buildCandidateImageUrls(primaryThumbUrl)
+            for (u in candidates) {
+                val part = File(thumbsDir, "$safeId.webp.part")
+                val ok = runCatching {
+                    downloadBinaryToFile(u, part, timeoutMs = 12_000)
+                }.isSuccess
+                if (ok && part.isFile && part.length() > 128L) {
+                    if (thumbFile.exists()) thumbFile.delete()
+                    if (!part.renameTo(thumbFile)) {
+                        part.copyTo(thumbFile, overwrite = true)
+                        part.delete()
+                    }
+                    decodeSampledBitmapFromFile(thumbFile, maxW, maxH)?.let { return@withContext it }
+                } else {
+                    runCatching { part.delete() }
+                }
+            }
+            null
+        }
 
     suspend fun applyWallpaper(
         item: WallpaperItemUi,
@@ -819,8 +1033,19 @@ class WallpaperController @Inject constructor(
         fitMode: WallpaperFitMode
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val resolvedItem = if (item.isRemote) {
+                val localFile = getDownloadedFile(item) ?: downloadWallpaper(item).getOrThrow()
+                item.copy(sourceUrlOrPath = localFile.absolutePath, isLocalFile = true)
+            } else {
+                item
+            }
             val wm = WallpaperManager.getInstance(context)
-            val bmp = renderWallpaperBitmap(item, wm.desiredMinimumWidth.coerceIn(1080, 1440), wm.desiredMinimumHeight.coerceIn(2200, 3200), fitMode)
+            val bmp = renderWallpaperBitmap(
+                resolvedItem,
+                wm.desiredMinimumWidth.coerceIn(1080, 1440),
+                wm.desiredMinimumHeight.coerceIn(2200, 3200),
+                fitMode
+            )
             try {
                 wm.setBitmap(bmp, null, true, targetFlags)
             } finally {
@@ -833,11 +1058,20 @@ class WallpaperController @Inject constructor(
     }
 
     fun renderWallpaperBitmap(item: WallpaperItemUi, w: Int, h: Int, fitMode: WallpaperFitMode): Bitmap {
-        if (item.isLocalFile) {
+        val localSource = if (item.isLocalFile) {
+            item.sourceUrlOrPath
+        } else if (item.isRemote) {
+            getDownloadedFile(item)?.absolutePath
+        } else null
+
+        if (!localSource.isNullOrBlank()) {
             val raw = runCatching {
-                val uri = Uri.parse(item.sourceUrlOrPath)
-                context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
-                    ?: android.graphics.BitmapFactory.decodeFile(item.sourceUrlOrPath)
+                val uri = Uri.parse(localSource)
+                if (uri.scheme == "content" || uri.scheme == "file") {
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                } else {
+                    BitmapFactory.decodeFile(localSource)
+                }
             }.getOrNull()
             if (raw != null) {
                 val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -905,6 +1139,182 @@ class WallpaperController @Inject constructor(
         val req = PeriodicWorkRequestBuilder<WallpaperRotateWorker>(hours, TimeUnit.HOURS).build()
         wm.enqueueUniquePeriodicWork("wallpaper_auto_rotate", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
+
+    private fun downloadText(urlStr: String, timeoutMs: Int): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "DynamicIsland/1.0")
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code from $urlStr")
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun downloadBinaryToFile(urlStr: String, dest: File, timeoutMs: Int) {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "DynamicIsland/1.0")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) error("HTTP $code from $urlStr")
+            conn.inputStream.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output, bufferSize = 16 * 1024)
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun decodeSampledBitmapFromFile(file: File, reqW: Int, reqH: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var inSample = 1
+        while (bounds.outHeight / inSample > reqH * 2 || bounds.outWidth / inSample > reqW * 2) {
+            inSample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = inSample }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+    }.getOrNull()
+
+    companion object {
+        const val WALLPAPER_REPO_OWNER = "labibmahmud236-alt"
+        const val WALLPAPER_REPO_NAME = "my-wallpaper-library"
+        const val REMOTE_CATALOG_RAW_URL =
+            "https://raw.githubusercontent.com/$WALLPAPER_REPO_OWNER/$WALLPAPER_REPO_NAME/main/wallpapers.json"
+        const val REMOTE_CATALOG_CDN_URL =
+            "https://cdn.jsdelivr.net/gh/$WALLPAPER_REPO_OWNER/$WALLPAPER_REPO_NAME@main/wallpapers.json"
+        val REMOTE_CATALOG_URLS = listOf(REMOTE_CATALOG_RAW_URL, REMOTE_CATALOG_CDN_URL)
+
+        fun sanitizeWallpaperId(rawId: String): String =
+            rawId.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_').take(80)
+
+        fun normalizeWallpaperFormat(rawFormat: String?, urlOrPath: String): String {
+            val fmt = rawFormat.orEmpty().trim().lowercase(Locale.US).removePrefix(".")
+            if (fmt in setOf("webp", "jpg", "jpeg", "png")) return fmt
+            val cleanPath = urlOrPath.substringBefore('?').substringBefore('#')
+            val ext = cleanPath.substringAfterLast('.', "").lowercase(Locale.US)
+            return if (ext in setOf("webp", "jpg", "jpeg", "png")) ext else "webp"
+        }
+
+        fun categoryPreviewColorHex(category: String): Long = when (category.trim().lowercase(Locale.US)) {
+            "abstract" -> 0xFF334155
+            "art" -> 0xFF581C87
+            "dark" -> 0xFF0B0F17
+            "minimal" -> 0xFF3F3F46
+            "mountains" -> 0xFF1E3A5F
+            "nature" -> 0xFF065F46
+            "space" -> 0xFF1E1B4B
+            "anime" -> 0xFF701A75
+            "landscape" -> 0xFF155E75
+            else -> 0xFF1F2937
+        }
+
+        /** Converts jsDelivr URLs to a secondary raw.githubusercontent.com fallback (and vice versa). */
+        fun buildCandidateImageUrls(primaryUrl: String): List<String> {
+            val trimmed = primaryUrl.trim()
+            if (trimmed.isBlank()) return emptyList()
+            val jsDelivrPrefix = "https://cdn.jsdelivr.net/gh/$WALLPAPER_REPO_OWNER/$WALLPAPER_REPO_NAME@main/"
+            val rawPrefix = "https://raw.githubusercontent.com/$WALLPAPER_REPO_OWNER/$WALLPAPER_REPO_NAME/main/"
+            return when {
+                trimmed.startsWith(jsDelivrPrefix) -> listOf(
+                    trimmed,
+                    rawPrefix + trimmed.removePrefix(jsDelivrPrefix)
+                )
+                trimmed.startsWith(rawPrefix) -> listOf(
+                    trimmed,
+                    jsDelivrPrefix + trimmed.removePrefix(rawPrefix)
+                )
+                else -> listOf(trimmed)
+            }
+        }
+
+        /** Pure parser for `my-wallpaper-library/wallpapers.json` (resilient to future categories/fields). */
+        fun parseRemoteCatalogJson(rawJson: String): RemoteWallpaperCatalog {
+            val root = org.json.JSONObject(rawJson)
+            val version = root.optInt("version", 1)
+            val lastUpdated = root.optString("lastUpdated", "")
+
+            val wallpapersArr = root.optJSONArray("wallpapers") ?: org.json.JSONArray()
+            val wallpapers = ArrayList<WallpaperItemUi>(wallpapersArr.length())
+            for (i in 0 until wallpapersArr.length()) {
+                val obj = wallpapersArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val imageUrl = obj.optString("image").trim()
+                if (id.isBlank() || imageUrl.isBlank()) continue
+                val name = obj.optString("name").trim().ifBlank { id }
+                val category = obj.optString("category").trim().lowercase(Locale.US).ifBlank { "other" }
+                val thumbUrl = obj.optString("thumbnail").trim().ifBlank { imageUrl }
+                val width = obj.optInt("width", 0).coerceAtLeast(0)
+                val height = obj.optInt("height", 0).coerceAtLeast(0)
+                val format = normalizeWallpaperFormat(obj.optString("format"), imageUrl)
+                wallpapers.add(
+                    WallpaperItemUi(
+                        id = id,
+                        title = name,
+                        photographer = category.replaceFirstChar { it.uppercase(Locale.US) },
+                        sourceUrlOrPath = imageUrl,
+                        isLocalFile = false,
+                        previewColorHex = categoryPreviewColorHex(category),
+                        category = category,
+                        thumbnailUrl = thumbUrl,
+                        isRemote = true,
+                        width = width,
+                        height = height,
+                        format = format
+                    )
+                )
+            }
+
+            val categoriesArr = root.optJSONArray("categories")
+            val categories = ArrayList<WallpaperCategoryUi>()
+            if (categoriesArr != null && categoriesArr.length() > 0) {
+                for (i in 0 until categoriesArr.length()) {
+                    val obj = categoriesArr.optJSONObject(i) ?: continue
+                    val cid = obj.optString("id").trim().lowercase(Locale.US)
+                    if (cid.isBlank()) continue
+                    val cname = obj.optString("name").trim().ifBlank {
+                        cid.replaceFirstChar { it.uppercase(Locale.US) }
+                    }
+                    val count = wallpapers.count { it.category == cid }.takeIf { it > 0 } ?: obj.optInt("count", 0)
+                    categories.add(WallpaperCategoryUi(id = cid, name = cname, count = count))
+                }
+            } else {
+                wallpapers.groupBy { it.category }
+                    .toSortedMap()
+                    .forEach { (cid, list) ->
+                        categories.add(
+                            WallpaperCategoryUi(
+                                id = cid,
+                                name = cid.replaceFirstChar { it.uppercase(Locale.US) },
+                                count = list.size
+                            )
+                        )
+                    }
+            }
+
+            return RemoteWallpaperCatalog(
+                version = version,
+                lastUpdated = lastUpdated,
+                categories = categories,
+                wallpapers = wallpapers
+            )
+        }
+    }
 }
 
 @HiltWorker
@@ -916,7 +1326,9 @@ class WallpaperRotateWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val settings = settingsRepository.getCurrent()
-        val chosen = wallpaperController.curatedWallpapers.random()
+        val downloaded = wallpaperController.listDownloadedWallpapers()
+        val pool = downloaded.ifEmpty { wallpaperController.curatedWallpapers }
+        val chosen = pool.random()
         wallpaperController.applyWallpaper(chosen, WallpaperManager.FLAG_SYSTEM, settings.wallpaperFitMode)
         return Result.success()
     }

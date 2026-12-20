@@ -8,7 +8,7 @@
 
 - **App Name:** Dynamic Island — Crest Tool-Hub Edition
 - **Application ID / Package:** `com.island.dynamic`
-- **Current Release:** `v1.0.27` (`versionCode = 28`) — see `app/build.gradle.kts` & `update.json`
+- **Current Release:** `v1.0.28` (`versionCode = 29`) — see `app/build.gradle.kts` & `update.json`
 - **GitHub Repository:** `https://github.com/labibmahmud236-alt/dynamic-Island`
 - **Platform & Toolchain:**
   - Native Android (**Kotlin `2.0.21`**, **Jetpack Compose** BOM `2024.11.00`, Material 3)
@@ -24,10 +24,10 @@
 
 ## 2. Build, Test, Lint & Release Commands
 
-Always verify changes with unit tests (55/55 currently passing across 2 suites) and release lint before finishing:
+Always verify changes with unit tests (56/56 currently passing across 2 suites) and release lint before finishing:
 
 ```bash
-# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 48 IslandCoreUnitTests)
+# Run all JVM unit tests (fast — 7 FileConverterUnitTests + 49 IslandCoreUnitTests)
 ./gradlew :app:testDebugUnitTest
 
 # Run Release Lint + build ABI-split release APKs (arm64-v8a & armeabi-v7a)
@@ -117,7 +117,7 @@ All Kotlin sources live under `app/src/main/java/com/island/dynamic/`:
 - `ui/state/MainViewModel.kt`, `AppsViewModel.kt`, `PermissionHelper.kt`.
 
 ### Tests (`app/src/test/java/com/island/dynamic/`)
-- `IslandCoreUnitTests.kt` (48 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue + VISIONOS audio-only HLS parser + strictly scoped YouTube Music/Web 2026 `lockupViewModel`/Mix playlist parsers + Saved Links Vault & Library swipe-delete/undo + local phone/SD card `LocalDeviceMediaRepository`, downloader URL utils + playlist picker & thumbnail derivation, small tools, Song Finder 30s sliding windows + YIN/DTW hum matcher + auto headphone routing + swipe-delete & undo restore, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper, 10 Charging Bubble Animation styles + waterline math + backward-compatible settings JSON, and landscape cutout rejection + fullscreen auto-hide + outside-tap scrim & Back interception policies).
+- `IslandCoreUnitTests.kt` (49 tests: OTP, Bangla numerals, DND, cutout geometry, `computeOverlayTopY`, `shouldAttachOverlayWindow`, settings migrations, theme/glass metrics, Smart Delta patcher, music client/queue + VISIONOS audio-only HLS parser + strictly scoped YouTube Music/Web 2026 `lockupViewModel`/Mix playlist parsers + Saved Links Vault & Library swipe-delete/undo + local phone/SD card `LocalDeviceMediaRepository`, downloader URL utils + playlist picker & thumbnail derivation, small tools, Song Finder 30s sliding windows + YIN/DTW hum matcher + auto headphone routing + swipe-delete & undo restore, sticky Now Playing retention, 30 Hub icon packs incl. 14 live animated styles, zero/tiny-frame dock geometry crash regression, local audio & video-as-audio intent helper, 10 Charging Bubble Animation styles + waterline math + backward-compatible settings JSON, landscape cutout rejection + fullscreen auto-hide + outside-tap scrim & Back interception policies, and remote `my-wallpaper-library` catalog parser + CDN fallback + ID sanitization).
 - `FileConverterUnitTests.kt` (7 tests: Markdown/HTML/RTF/DOCX/EPUB/PDF conversion & Bangla text handling).
 
 ---

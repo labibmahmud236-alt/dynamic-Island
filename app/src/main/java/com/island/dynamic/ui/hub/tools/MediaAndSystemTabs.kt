@@ -47,9 +47,11 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Folder
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
@@ -87,6 +90,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,10 +98,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import com.island.dynamic.R
 import com.island.dynamic.domain.model.CustomCalendarEventUi
 import com.island.dynamic.domain.model.HubOverlayAction
 import com.island.dynamic.domain.model.HubToolId
 import com.island.dynamic.domain.model.IslandUiState
+import com.island.dynamic.domain.model.RemoteWallpaperCatalog
 import com.island.dynamic.domain.model.ScreenTimeAppRow
 import com.island.dynamic.domain.model.WallpaperAutoSchedule
 import com.island.dynamic.domain.model.WallpaperFitMode
@@ -1223,10 +1229,23 @@ fun WallpapersToolTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var subTab by remember { mutableIntStateOf(0) } // 0=Collection, 1=Your folder
+    val palette = LocalCrestPalette.current
+
+    // 0=Online (GitHub Library), 1=Saved (Downloaded), 2=Folder, 3=Studio (Offline)
+    var subTab by remember { mutableIntStateOf(0) }
+    var selectedCategory by remember { mutableStateOf("all") }
     var status by remember { mutableStateOf<String?>(null) }
+    var isErrorStatus by remember { mutableStateOf(false) }
+    var isLoadingCatalog by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
+
+    var remoteCatalog by remember { mutableStateOf<RemoteWallpaperCatalog?>(hub.wallpaperController.loadCachedCatalogSync()) }
+    var savedItems by remember { mutableStateOf<List<WallpaperItemUi>>(emptyList()) }
+    var savedBytes by remember { mutableStateOf(0L) }
+    var savedVersion by remember { mutableIntStateOf(0) }
     var localItems by remember { mutableStateOf<List<WallpaperItemUi>>(emptyList()) }
-    var selectedId by remember { mutableStateOf(hub.wallpaperController.curatedWallpapers.firstOrNull()?.id) }
+    var selectedId by remember { mutableStateOf<String?>(null) }
 
     val hasRegistry = LocalActivityResultRegistryOwner.current != null
     val folderPicker = if (hasRegistry) {
@@ -1240,12 +1259,50 @@ fun WallpapersToolTab(
         }
     } else null
 
+    fun refreshSavedState() {
+        scope.launch(Dispatchers.IO) {
+            val list = hub.wallpaperController.listDownloadedWallpapers()
+            val bytes = hub.wallpaperController.totalDownloadedBytes()
+            withContext(Dispatchers.Main) {
+                savedItems = list
+                savedBytes = bytes
+                savedVersion++
+            }
+        }
+    }
+
+    fun loadOnlineCatalog(forceRefresh: Boolean) {
+        scope.launch {
+            isLoadingCatalog = true
+            catalogError = null
+            val res = hub.wallpaperController.fetchRemoteCatalog(forceRefresh = forceRefresh)
+            isLoadingCatalog = false
+            res.onSuccess { cat ->
+                remoteCatalog = cat
+                if (selectedId == null) {
+                    selectedId = cat.wallpapers.firstOrNull()?.id
+                }
+                if (forceRefresh) {
+                    isErrorStatus = false
+                    status = context.getString(R.string.wall_synced_count, cat.wallpapers.size)
+                }
+            }.onFailure { err ->
+                catalogError = err.message ?: context.getString(R.string.wall_load_failed)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshSavedState()
+        loadOnlineCatalog(forceRefresh = false)
+    }
+
     LaunchedEffect(uiState.settings.wallpaperFolderUri) {
         val uriStr = uiState.settings.wallpaperFolderUri
         if (uriStr.isNotBlank()) {
             val tree = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(uriStr)) }.getOrNull()
             localItems = tree?.listFiles()?.filter { it.isFile && it.type?.startsWith("image/") == true }
-                ?.take(15)
+                ?.take(30)
                 ?.mapIndexed { i, doc ->
                     WallpaperItemUi(
                         id = "local_$i",
@@ -1253,15 +1310,39 @@ fun WallpapersToolTab(
                         photographer = "Your Folder",
                         sourceUrlOrPath = doc.uri.toString(),
                         isLocalFile = true,
-                        previewColorHex = 0xFF1F2937
+                        previewColorHex = 0xFF1F2937,
+                        category = "folder"
                     )
                 }.orEmpty()
         }
     }
 
+    val onlineWallpapers = remoteCatalog?.wallpapers.orEmpty()
+    val filteredOnline = remember(onlineWallpapers, selectedCategory) {
+        if (selectedCategory == "all") onlineWallpapers
+        else onlineWallpapers.filter { it.category == selectedCategory }
+    }
+    val downloadedIds = remember(savedItems, savedVersion) {
+        savedItems.map { it.id }.toSet()
+    }
     val curated = hub.wallpaperController.curatedWallpapers
-    val visibleWalls = if (subTab == 0) curated else localItems
-    val selectedWall = (curated + localItems).firstOrNull { it.id == selectedId } ?: visibleWalls.firstOrNull()
+
+    val visibleWalls = when (subTab) {
+        0 -> filteredOnline
+        1 -> savedItems
+        2 -> localItems
+        else -> curated
+    }
+    val allKnown = onlineWallpapers + savedItems + localItems + curated
+    val selectedWall = visibleWalls.firstOrNull { it.id == selectedId }
+        ?: allKnown.firstOrNull { it.id == selectedId }
+        ?: visibleWalls.firstOrNull()
+    val isSelectedDownloaded = remember(selectedWall?.id, savedVersion) {
+        selectedWall?.let { hub.wallpaperController.isDownloaded(it) } == true
+    }
+    val selectedDownloadBytes = remember(selectedWall?.id, savedVersion) {
+        selectedWall?.let { hub.wallpaperController.downloadedFileSizeBytes(it) } ?: 0L
+    }
 
     Column(
         modifier = Modifier
@@ -1270,33 +1351,172 @@ fun WallpapersToolTab(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         CrestActionHeader(
-            title = "Wallpapers",
-            subtitle = "${curated.size + localItems.size} ready",
+            title = stringResource(R.string.wall_title),
+            subtitle = if (savedBytes > 0L) {
+                stringResource(R.string.wall_subtitle_with_saved, onlineWallpapers.size, formatByteCount(savedBytes))
+            } else {
+                stringResource(R.string.wall_subtitle_online, onlineWallpapers.size)
+            },
             isPinned = isPinned,
             onTogglePin = onTogglePin,
             onOpenSettings = onOpenSettings,
             onCollapse = onCollapse
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            CrestChip("Collection", subTab == 0, onClick = { subTab = 0 })
-            CrestChip("Your folder", subTab == 1, onClick = { subTab = 1 })
-            CrestChip("Folder...", uiState.settings.wallpaperFolderUri.isNotBlank(), leadingIcon = Icons.Rounded.Folder, onClick = {
-                if (folderPicker != null) folderPicker.launch(null)
-                else launchOverlayHubAction(context, HubToolId.WALLPAPERS, HubOverlayAction.PICK_WALLPAPER_FOLDER, onCollapse)
-            })
+        // Primary sub-tabs: Online | Saved | Folder | Studio | Refresh
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.horizontalScroll(rememberScrollState())
+        ) {
+            CrestChip(
+                label = stringResource(R.string.wall_tab_online, onlineWallpapers.size),
+                selected = subTab == 0,
+                onClick = { subTab = 0 }
+            )
+            CrestChip(
+                label = stringResource(R.string.wall_tab_saved, savedItems.size),
+                selected = subTab == 1,
+                onClick = {
+                    subTab = 1
+                    refreshSavedState()
+                }
+            )
+            CrestChip(
+                label = stringResource(R.string.wall_tab_folder),
+                selected = subTab == 2,
+                leadingIcon = Icons.Rounded.Folder,
+                onClick = { subTab = 2 }
+            )
+            CrestChip(
+                label = stringResource(R.string.wall_tab_studio),
+                selected = subTab == 3,
+                onClick = { subTab = 3 }
+            )
+            if (subTab == 0) {
+                CrestChip(
+                    label = if (isLoadingCatalog) stringResource(R.string.wall_syncing) else stringResource(R.string.wall_refresh),
+                    selected = false,
+                    leadingIcon = Icons.Rounded.Refresh,
+                    onClick = { if (!isLoadingCatalog) loadOnlineCatalog(forceRefresh = true) }
+                )
+            }
         }
 
-        // Visual thumbnail grid (`03:48` Crest gallery aesthetic)
-        if (visibleWalls.isEmpty()) {
-            CrestCard {
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No folder images selected", color = CrestTokens.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(6.dp))
-                    CrestPrimaryButton("Pick Photo Folder", onClick = {
+        // Dynamic category pills from GitHub wallpapers.json (auto-scales as more categories are added!)
+        if (subTab == 0 && !remoteCatalog?.categories.isNullOrEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                CrestChip(
+                    label = stringResource(R.string.wall_cat_all, onlineWallpapers.size),
+                    selected = selectedCategory == "all",
+                    onClick = { selectedCategory = "all" }
+                )
+                remoteCatalog?.categories.orEmpty().forEach { cat ->
+                    CrestChip(
+                        label = "${cat.name} (${cat.count})",
+                        selected = selectedCategory == cat.id,
+                        onClick = { selectedCategory = cat.id }
+                    )
+                }
+            }
+        }
+
+        // Storage summary & Clear All bar inside Saved tab
+        if (subTab == 1 && savedItems.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.wall_saved_storage, savedItems.size, formatByteCount(savedBytes)),
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                CrestChip(
+                    label = stringResource(R.string.wall_clear_all),
+                    selected = false,
+                    leadingIcon = Icons.Rounded.Delete,
+                    onClick = {
+                        scope.launch {
+                            val r = hub.wallpaperController.clearAllDownloadedWallpapers()
+                            val count = r.getOrDefault(0)
+                            isErrorStatus = false
+                            status = context.getString(R.string.wall_cleared_all, count)
+                            refreshSavedState()
+                        }
+                    }
+                )
+            }
+        }
+
+        // Local folder picker chip inside Folder tab
+        if (subTab == 2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CrestChip(
+                    label = stringResource(R.string.wall_pick_folder),
+                    selected = uiState.settings.wallpaperFolderUri.isNotBlank(),
+                    leadingIcon = Icons.Rounded.Folder,
+                    onClick = {
                         if (folderPicker != null) folderPicker.launch(null)
                         else launchOverlayHubAction(context, HubToolId.WALLPAPERS, HubOverlayAction.PICK_WALLPAPER_FOLDER, onCollapse)
-                    })
+                    }
+                )
+            }
+        }
+
+        if (isLoadingCatalog && subTab == 0 && onlineWallpapers.isEmpty()) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        if (isBusy) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        // Thumbnail Grid
+        if (visibleWalls.isEmpty()) {
+            CrestCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp, horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val emptyMsg = when (subTab) {
+                        0 -> catalogError ?: stringResource(R.string.wall_empty_online)
+                        1 -> stringResource(R.string.wall_empty_saved)
+                        2 -> stringResource(R.string.wall_empty_folder)
+                        else -> stringResource(R.string.wall_empty_online)
+                    }
+                    Text(
+                        text = emptyMsg,
+                        color = palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                    when (subTab) {
+                        0 -> CrestPrimaryButton(
+                            text = stringResource(R.string.wall_retry),
+                            onClick = { loadOnlineCatalog(forceRefresh = true) }
+                        )
+                        1 -> CrestPrimaryButton(
+                            text = stringResource(R.string.wall_browse_online),
+                            onClick = { subTab = 0 }
+                        )
+                        2 -> CrestPrimaryButton(
+                            text = stringResource(R.string.wall_pick_folder),
+                            onClick = {
+                                if (folderPicker != null) folderPicker.launch(null)
+                                else launchOverlayHubAction(context, HubToolId.WALLPAPERS, HubOverlayAction.PICK_WALLPAPER_FOLDER, onCollapse)
+                            }
+                        )
+                    }
                 }
             }
         } else {
@@ -1304,31 +1524,78 @@ fun WallpapersToolTab(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     rowWalls.forEach { wall ->
                         val isSel = selectedWall?.id == wall.id
-                        val thumb by produceState<ImageBitmap?>(initialValue = null, wall.id, wall.sourceUrlOrPath) {
-                            value = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    hub.wallpaperController.renderWallpaperBitmap(wall, 160, 240, WallpaperFitMode.FILL).asImageBitmap()
-                                }.getOrNull()
-                            }
+                        val isDl = wall.isRemote && (wall.id in downloadedIds)
+                        val thumb by produceState<ImageBitmap?>(
+                            initialValue = null,
+                            wall.id,
+                            wall.thumbnailUrl,
+                            wall.sourceUrlOrPath,
+                            savedVersion
+                        ) {
+                            value = hub.wallpaperController.loadThumbnailBitmap(wall, 220, 340)?.asImageBitmap()
                         }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(64.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .height(104.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(Color(wall.previewColorHex))
                                 .border(
-                                    width = if (isSel) 2.dp else 1.dp,
-                                    color = if (isSel) CrestTokens.ActivePillBg else CrestTokens.BorderDark,
-                                    shape = RoundedCornerShape(10.dp)
+                                    width = if (isSel) 2.2.dp else 1.dp,
+                                    color = if (isSel) palette.activePillBg else palette.border.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(12.dp)
                                 )
                                 .clickable { selectedId = wall.id }
                         ) {
                             if (thumb != null) {
-                                Image(thumb!!, wall.title, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                                Image(
+                                    bitmap = thumb!!,
+                                    contentDescription = wall.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                            // Downloaded status badge or direct delete button on Saved tab
+                            if (subTab == 1 && wall.isRemote) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.68f))
+                                        .clickable {
+                                            scope.launch {
+                                                hub.wallpaperController.deleteDownloadedWallpaper(wall)
+                                                isErrorStatus = false
+                                                status = context.getString(R.string.wall_deleted_item, wall.title)
+                                                refreshSavedState()
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = stringResource(R.string.wall_delete_btn),
+                                        tint = Color(0xFFFCA5A5),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            } else if (isDl) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                )
                             }
                             Text(
-                                wall.title,
+                                text = wall.title,
                                 color = Color.White,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1336,8 +1603,9 @@ fun WallpapersToolTab(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .background(Color.Black.copy(alpha = 0.45f))
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    .fillMaxWidth()
+                                    .background(Color.Black.copy(alpha = 0.52f))
+                                    .padding(horizontal = 5.dp, vertical = 2.5.dp)
                             )
                         }
                     }
@@ -1346,30 +1614,153 @@ fun WallpapersToolTab(
             }
         }
 
+        // Selected wallpaper details & actions (Set Home / Lock / Both + Download / Delete)
         if (selectedWall != null) {
+            val metaParts = buildList {
+                add(selectedWall.title)
+                if (selectedWall.photographer.isNotBlank()) add(selectedWall.photographer)
+                if (selectedWall.width > 0 && selectedWall.height > 0) {
+                    add("${selectedWall.width}×${selectedWall.height}")
+                }
+                if (selectedWall.isRemote) {
+                    if (isSelectedDownloaded && selectedDownloadBytes > 0L) {
+                        add(stringResource(R.string.wall_meta_downloaded, formatByteCount(selectedDownloadBytes)))
+                    } else {
+                        add(stringResource(R.string.wall_meta_online))
+                    }
+                }
+            }
+            Text(
+                text = metaParts.joinToString(" • "),
+                color = palette.textSecondary,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                CrestPrimaryButton("Set Home", onClick = {
-                    scope.launch {
-                        val r = hub.wallpaperController.applyWallpaper(selectedWall, WallpaperManager.FLAG_SYSTEM, uiState.settings.wallpaperFitMode)
-                        status = if (r.isSuccess) "Applied ${selectedWall.title} to Home" else "Failed: ${r.exceptionOrNull()?.message}"
+                CrestPrimaryButton(
+                    text = stringResource(R.string.wall_set_home),
+                    onClick = {
+                        if (isBusy) return@CrestPrimaryButton
+                        scope.launch {
+                            isBusy = true
+                            val r = hub.wallpaperController.applyWallpaper(selectedWall, WallpaperManager.FLAG_SYSTEM, uiState.settings.wallpaperFitMode)
+                            isBusy = false
+                            isErrorStatus = r.isFailure
+                            status = if (r.isSuccess) context.getString(R.string.wall_applied_home, selectedWall.title)
+                            else context.getString(R.string.wall_apply_failed, r.exceptionOrNull()?.message ?: "")
+                            if (r.isSuccess && selectedWall.isRemote) refreshSavedState()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                CrestChip(
+                    label = stringResource(R.string.wall_set_lock),
+                    selected = false,
+                    onClick = {
+                        if (isBusy) return@CrestChip
+                        scope.launch {
+                            isBusy = true
+                            val r = hub.wallpaperController.applyWallpaper(selectedWall, WallpaperManager.FLAG_LOCK, uiState.settings.wallpaperFitMode)
+                            isBusy = false
+                            isErrorStatus = r.isFailure
+                            status = if (r.isSuccess) context.getString(R.string.wall_applied_lock)
+                            else context.getString(R.string.wall_apply_failed, r.exceptionOrNull()?.message ?: "")
+                            if (r.isSuccess && selectedWall.isRemote) refreshSavedState()
+                        }
                     }
-                }, modifier = Modifier.weight(1f))
-                CrestChip("Lock", false, onClick = {
-                    scope.launch {
-                        val r = hub.wallpaperController.applyWallpaper(selectedWall, WallpaperManager.FLAG_LOCK, uiState.settings.wallpaperFitMode)
-                        status = if (r.isSuccess) "Applied to Lock Screen" else "Failed"
+                )
+                CrestChip(
+                    label = stringResource(R.string.wall_set_both),
+                    selected = true,
+                    onClick = {
+                        if (isBusy) return@CrestChip
+                        scope.launch {
+                            isBusy = true
+                            val r = hub.wallpaperController.applyWallpaper(
+                                selectedWall,
+                                WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK,
+                                uiState.settings.wallpaperFitMode
+                            )
+                            isBusy = false
+                            isErrorStatus = r.isFailure
+                            status = if (r.isSuccess) context.getString(R.string.wall_applied_both)
+                            else context.getString(R.string.wall_apply_failed, r.exceptionOrNull()?.message ?: "")
+                            if (r.isSuccess && selectedWall.isRemote) refreshSavedState()
+                        }
                     }
-                })
-                CrestChip("Both", true, onClick = {
-                    scope.launch {
-                        val r = hub.wallpaperController.applyWallpaper(
-                            selectedWall,
-                            WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK,
-                            uiState.settings.wallpaperFitMode
+                )
+            }
+
+            // Explicit Download / Delete button row for online wallpapers
+            if (selectedWall.isRemote) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isSelectedDownloaded) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x28EF4444))
+                                .border(1.dp, Color(0x66EF4444), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (isBusy) return@clickable
+                                    scope.launch {
+                                        isBusy = true
+                                        hub.wallpaperController.deleteDownloadedWallpaper(selectedWall)
+                                        isBusy = false
+                                        isErrorStatus = false
+                                        status = context.getString(R.string.wall_deleted_item, selectedWall.title)
+                                        refreshSavedState()
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = null,
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.wall_delete_btn),
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        CrestChip(
+                            label = stringResource(R.string.wall_download_btn),
+                            selected = false,
+                            leadingIcon = Icons.Rounded.Download,
+                            onClick = {
+                                if (isBusy) return@CrestChip
+                                scope.launch {
+                                    isBusy = true
+                                    val r = hub.wallpaperController.downloadWallpaper(selectedWall)
+                                    isBusy = false
+                                    isErrorStatus = r.isFailure
+                                    status = if (r.isSuccess) {
+                                        context.getString(
+                                            R.string.wall_downloaded_item,
+                                            selectedWall.title,
+                                            formatByteCount(r.getOrNull()?.length() ?: 0L)
+                                        )
+                                    } else {
+                                        context.getString(R.string.wall_apply_failed, r.exceptionOrNull()?.message ?: "")
+                                    }
+                                    refreshSavedState()
+                                }
+                            }
                         )
-                        status = if (r.isSuccess) "Applied to Home & Lock" else "Failed"
                     }
-                })
+                }
             }
         }
 
@@ -1387,7 +1778,11 @@ fun WallpapersToolTab(
         }
 
         if (!status.isNullOrBlank()) {
-            Text(status!!, color = CrestTokens.ToggleGreen, fontSize = 11.sp)
+            Text(
+                text = status!!,
+                color = if (isErrorStatus) Color(0xFFFCA5A5) else CrestTokens.ToggleGreen,
+                fontSize = 11.sp
+            )
         }
     }
 }

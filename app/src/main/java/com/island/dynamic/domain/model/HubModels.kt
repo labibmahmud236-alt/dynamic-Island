@@ -366,7 +366,26 @@ data class WallpaperItemUi(
     val photographer: String,
     val sourceUrlOrPath: String,
     val isLocalFile: Boolean,
-    val previewColorHex: Long
+    val previewColorHex: Long,
+    val category: String = "studio",
+    val thumbnailUrl: String = "",
+    val isRemote: Boolean = false,
+    val width: Int = 0,
+    val height: Int = 0,
+    val format: String = ""
+)
+
+data class WallpaperCategoryUi(
+    val id: String,
+    val name: String,
+    val count: Int = 0
+)
+
+data class RemoteWallpaperCatalog(
+    val version: Int = 1,
+    val lastUpdated: String = "",
+    val categories: List<WallpaperCategoryUi> = emptyList(),
+    val wallpapers: List<WallpaperItemUi> = emptyList()
 )
 
 
