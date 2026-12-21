@@ -11,7 +11,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -104,7 +107,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -208,9 +213,9 @@ fun DynamicIslandSurface(
     ) {
         com.island.dynamic.ui.hub.resolveCrestPalette(settings)
     }
-    // When the Expanded Tool-Hub is open, harmonize its container & rim with the selected App & Hub UI Theme
-    // while preserving explicit custom island borders (Gradient Stroke, Neon Glow, White Stroke).
-    val visuals = if (mode == IslandPresentationMode.EXPANDED_HUB) {
+    // Keep Hub visuals separate so the container smoothly morphs from the collapsed dark pill
+    // into the selected App/Hub UI Theme during expansion instead of flashing bright cream on Frame 0!
+    val hubExpandedVisuals = remember(baseVisuals, hubPalette, settings.themeStyle) {
         val preserveCustomBorder = settings.themeStyle == IslandThemeStyle.GRADIENT_STROKE ||
             settings.themeStyle == IslandThemeStyle.GLOW_NEON ||
             settings.themeStyle == IslandThemeStyle.BLACK_WHITE_STROKE
@@ -248,17 +253,17 @@ fun DynamicIslandSurface(
             borderBrush = if (preserveCustomBorder) baseVisuals.borderBrush else themedBorderBrush,
             borderWidth = if (preserveCustomBorder) baseVisuals.borderWidth else if (hubPalette.isGlass) 1.4.dp else 1.25.dp
         )
-    } else {
-        baseVisuals
     }
+    val visuals = if (mode == IslandPresentationMode.EXPANDED_HUB) hubExpandedVisuals else baseVisuals
 
     val (targetWidth, targetHeight, targetCorner) = computeTargetIslandBoxSize(
         uiState = uiState,
         isPreviewMode = isPreviewMode
     )
 
-    val stiffness = (380f * settings.animationSpeed.coerceIn(0.4f, 2.2f))
-    val damping = settings.springDampingRatio.coerceIn(0.45f, 0.95f)
+    val speed = settings.animationSpeed.coerceIn(0.4f, 2.2f)
+    val stiffness = 480f * speed
+    val damping = settings.springDampingRatio.coerceIn(0.60f, 0.92f)
 
     val animWidth by animateDpAsState(
         targetValue = targetWidth,
@@ -274,6 +279,13 @@ fun DynamicIslandSurface(
         targetValue = targetCorner,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = stiffness),
         label = "island_corner"
+    )
+    val hubSurfaceAlpha by animateFloatAsState(
+        targetValue = if (mode == IslandPresentationMode.EXPANDED_HUB) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = (if (mode == IslandPresentationMode.EXPANDED_HUB) 180 else 110)
+        ),
+        label = "hub_surface_alpha"
     )
 
     val showSecondaryBubble = shouldShowSecondaryBubble(uiState)
@@ -431,18 +443,29 @@ fun DynamicIslandSurface(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val pillCorner = animCorner.coerceAtLeast(0.dp)
+            val pillShape = RoundedCornerShape(pillCorner)
             Box(
                 modifier = Modifier
                     .size(width = animWidth.coerceAtLeast(1.dp), height = animHeight.coerceAtLeast(1.dp))
                     .then(
                         if (isFullPillIridescentCharging) {
-                            Modifier.clip(RoundedCornerShape(pillCorner))
+                            Modifier.clip(pillShape)
                         } else {
-                            Modifier.islandVisualDecor(visuals = visuals, cornerRadius = pillCorner)
+                            // Always base-morph from the collapsed island shell and smoothly crossfade
+                            // into the expanded Hub theme surface — eliminates the Frame-0 white/cream flash!
+                            Modifier.islandVisualDecor(visuals = baseVisuals, cornerRadius = pillCorner)
                         }
                     )
                     .then(if (expandTouchHitZone) Modifier else gestureMod)
             ) {
+            if (!isFullPillIridescentCharging && hubSurfaceAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = hubSurfaceAlpha }
+                        .islandVisualDecor(visuals = hubExpandedVisuals, cornerRadius = pillCorner)
+                )
+            }
             if (isFullPillIridescentCharging && activeChargingActivity != null) {
                 IridescentGlassChargingCapsule(
                     batteryPercent = activeChargingActivity.batteryPercent,
@@ -455,9 +478,20 @@ fun DynamicIslandSurface(
             }
             AnimatedContent(
                 targetState = mode,
+                contentAlignment = Alignment.TopCenter,
                 transitionSpec = {
-                    (fadeIn() + scaleIn(initialScale = 0.92f)) togetherWith
-                        (fadeOut() + scaleOut(targetScale = 0.94f))
+                    (fadeIn(animationSpec = tween(durationMillis = 160, delayMillis = 40)) +
+                        scaleIn(
+                            initialScale = 0.90f,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f)
+                        )) togetherWith
+                        (fadeOut(animationSpec = tween(durationMillis = 90)) +
+                            scaleOut(
+                                targetScale = 0.94f,
+                                transformOrigin = TransformOrigin(0.5f, 0f),
+                                animationSpec = tween(durationMillis = 90)
+                            ))
                 },
                 label = "island_mode_content"
             ) { currentMode ->
@@ -507,29 +541,43 @@ fun DynamicIslandSurface(
                     )
 
                     IslandPresentationMode.EXPANDED_HUB -> {
-                        if (toolHubManager != null) {
-                            ExpandedToolHubPanel(
-                                hub = toolHubManager,
-                                uiState = uiState,
-                                activeTool = uiState.activeHubTool,
-                                isPinned = uiState.isHubPinned,
-                                onSelectTool = callbacks.onSelectHubTool,
-                                onTogglePin = callbacks.onToggleHubPin,
-                                onOpenSettings = callbacks.onOpenHubSettings,
-                                onCollapse = callbacks.onSwipeUp
+                        // Measure ExpandedToolHubPanel ONCE at its final target size inside the clipped
+                        // morphing pill so spring expansion runs at silky 60/120fps with zero relayout freeze!
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(pillShape),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            val hubModifier = Modifier.requiredSize(
+                                width = targetWidth.coerceAtLeast(280.dp),
+                                height = targetHeight.coerceAtLeast(280.dp)
                             )
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color(0xFF0A0A0A))
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("Tool-Hub Island Preview", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Spacer(Modifier.height(6.dp))
-                                Text("Active Tool: ${uiState.activeHubTool.displayTitle}", color = Color(0xFF9CA3AF), fontSize = 12.sp)
+                            if (toolHubManager != null) {
+                                Box(modifier = hubModifier) {
+                                    ExpandedToolHubPanel(
+                                        hub = toolHubManager,
+                                        uiState = uiState,
+                                        activeTool = uiState.activeHubTool,
+                                        isPinned = uiState.isHubPinned,
+                                        onSelectTool = callbacks.onSelectHubTool,
+                                        onTogglePin = callbacks.onToggleHubPin,
+                                        onOpenSettings = callbacks.onOpenHubSettings,
+                                        onCollapse = callbacks.onSwipeUp
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    modifier = hubModifier
+                                        .background(Color(0xFF0A0A0A))
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("Tool-Hub Island Preview", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Active Tool: ${uiState.activeHubTool.displayTitle}", color = Color(0xFF9CA3AF), fontSize = 12.sp)
+                                }
                             }
                         }
                     }

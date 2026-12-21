@@ -846,10 +846,12 @@ class WallpaperController @Inject constructor(
             if (!forceRefresh) {
                 memoryCatalog?.let { if (it.wallpapers.isNotEmpty()) return@withContext Result.success(it) }
             }
+            val nowMs = System.currentTimeMillis()
             var lastError: Throwable? = null
-            for (url in REMOTE_CATALOG_URLS) {
+            for (baseUrl in REMOTE_CATALOG_URLS) {
+                val requestUrl = if (forceRefresh) buildCacheBustedCatalogUrl(baseUrl, nowMs) else baseUrl
                 val res = runCatching {
-                    val raw = downloadText(url, timeoutMs = 12_000)
+                    val raw = downloadText(requestUrl, timeoutMs = 12_000)
                     val catalog = parseRemoteCatalogJson(raw)
                     if (catalog.wallpapers.isEmpty()) {
                         error("Wallpaper catalog returned 0 items")
@@ -1146,8 +1148,10 @@ class WallpaperController @Inject constructor(
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             instanceFollowRedirects = true
+            useCaches = false
             setRequestProperty("User-Agent", "DynamicIsland/1.0")
-            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
+            setRequestProperty("Pragma", "no-cache")
         }
         return try {
             val code = conn.responseCode
@@ -1199,6 +1203,14 @@ class WallpaperController @Inject constructor(
         const val REMOTE_CATALOG_CDN_URL =
             "https://cdn.jsdelivr.net/gh/$WALLPAPER_REPO_OWNER/$WALLPAPER_REPO_NAME@main/wallpapers.json"
         val REMOTE_CATALOG_URLS = listOf(REMOTE_CATALOG_RAW_URL, REMOTE_CATALOG_CDN_URL)
+
+        /** Appends a cache-busting query token so fresh GitHub commits appear immediately. */
+        fun buildCacheBustedCatalogUrl(baseUrl: String, timestampMs: Long): String {
+            val trimmed = baseUrl.trim()
+            if (trimmed.isBlank()) return trimmed
+            val sep = if (trimmed.contains('?')) '&' else '?'
+            return "$trimmed${sep}t=${timestampMs.coerceAtLeast(0L)}"
+        }
 
         fun sanitizeWallpaperId(rawId: String): String =
             rawId.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_').take(80)

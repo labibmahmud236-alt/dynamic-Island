@@ -1271,7 +1271,7 @@ fun WallpapersToolTab(
         }
     }
 
-    fun loadOnlineCatalog(forceRefresh: Boolean) {
+    fun loadOnlineCatalog(forceRefresh: Boolean, silent: Boolean = false) {
         scope.launch {
             isLoadingCatalog = true
             catalogError = null
@@ -1282,19 +1282,23 @@ fun WallpapersToolTab(
                 if (selectedId == null) {
                     selectedId = cat.wallpapers.firstOrNull()?.id
                 }
-                if (forceRefresh) {
+                if (forceRefresh && !silent) {
                     isErrorStatus = false
                     status = context.getString(R.string.wall_synced_count, cat.wallpapers.size)
                 }
             }.onFailure { err ->
-                catalogError = err.message ?: context.getString(R.string.wall_load_failed)
+                if (!silent || remoteCatalog == null) {
+                    catalogError = err.message ?: context.getString(R.string.wall_load_failed)
+                }
             }
         }
     }
 
     LaunchedEffect(Unit) {
         refreshSavedState()
-        loadOnlineCatalog(forceRefresh = false)
+        // Show cached catalog immediately (already loaded above), then always live-sync GitHub
+        // so newly pushed wallpapers and categories appear instantly without reinstalling or tapping Sync!
+        loadOnlineCatalog(forceRefresh = true, silent = true)
     }
 
     LaunchedEffect(uiState.settings.wallpaperFolderUri) {

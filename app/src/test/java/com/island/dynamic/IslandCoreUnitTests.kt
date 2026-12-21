@@ -2285,5 +2285,62 @@ class IslandCoreUnitTests {
         assertEquals(".._.._etc_passwd", com.island.dynamic.tools.capture.WallpaperController.sanitizeWallpaperId("../../etc/passwd"))
         assertEquals("webp", com.island.dynamic.tools.capture.WallpaperController.normalizeWallpaperFormat("exe", "https://example.com/a.bin"))
         assertEquals("png", com.island.dynamic.tools.capture.WallpaperController.normalizeWallpaperFormat("", "https://example.com/pic.PNG?v=2"))
+
+        // Cache-busting URL helper ensures newly added GitHub wallpapers appear immediately
+        assertEquals(
+            "https://raw.githubusercontent.com/labibmahmud236-alt/my-wallpaper-library/main/wallpapers.json?t=170000",
+            com.island.dynamic.tools.capture.WallpaperController.buildCacheBustedCatalogUrl(
+                "https://raw.githubusercontent.com/labibmahmud236-alt/my-wallpaper-library/main/wallpapers.json",
+                170000L
+            )
+        )
+        assertEquals(
+            "https://example.com/wallpapers.json?v=1&t=170000",
+            com.island.dynamic.tools.capture.WallpaperController.buildCacheBustedCatalogUrl(
+                "https://example.com/wallpapers.json?v=1",
+                170000L
+            )
+        )
+
+        // Centered horizontal window offset stays strictly 0 in both collapsed & expanded states on centered punch-holes
+        val centeredCutout = CutoutGeometry(
+            hasCutout = true,
+            centerXpx = 540f,
+            topYpx = 24f,
+            widthPx = 64f,
+            heightPx = 64f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            statusBarHeightPx = 96,
+            density = 3f
+        )
+        assertEquals(
+            0,
+            com.island.dynamic.overlay.computeCenteredHorizontalOffsetPx(
+                cutout = centeredCutout,
+                contentWidthPx = 336,
+                winWidthPx = 420,
+                offsetXDp = 0f
+            )
+        )
+        assertEquals(
+            0,
+            com.island.dynamic.overlay.computeCenteredHorizontalOffsetPx(
+                cutout = centeredCutout,
+                contentWidthPx = 1008,
+                winWidthPx = 1080,
+                offsetXDp = 0f
+            )
+        )
+        // Off-center punch-hole clamps safely inside screen bounds
+        val leftCutout = centeredCutout.copy(centerXpx = 140f)
+        val collapsedLeftX = com.island.dynamic.overlay.computeCenteredHorizontalOffsetPx(
+            cutout = leftCutout,
+            contentWidthPx = 336,
+            winWidthPx = 420,
+            offsetXDp = 0f
+        )
+        assertTrue("Off-center cutout should stay negative (left of center), got $collapsedLeftX", collapsedLeftX < 0)
+        assertTrue("Off-center cutout should not clip off-screen, got $collapsedLeftX", collapsedLeftX >= -((1080 - 420) / 2))
     }
 }

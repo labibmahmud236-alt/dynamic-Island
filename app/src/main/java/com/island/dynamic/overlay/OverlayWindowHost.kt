@@ -677,9 +677,12 @@ class OverlayWindowHost @Inject constructor(
 
         val isShrinking = target.width < curParams.width || target.height < curParams.height
         shrinkDelayJob?.cancel()
-        if (isShrinking && target.flags == curParams.flags) {
+        if (isShrinking) {
+            // Keep the overlay window full-sized during the smooth spring collapse back to the
+            // camera cutout (even when focus/blur flags toggle) so the closing morph is never clipped.
+            // DismissScrimView is already deactivated immediately above so taps reach apps underneath.
             shrinkDelayJob = scope.launch {
-                delay(320L)
+                delay(240L)
                 applyParamsUpdate(wm, container, curParams, target, sig)
             }
         } else {
@@ -766,11 +769,26 @@ class OverlayWindowHost @Inject constructor(
             )
         }
         val isA11yOverlay = windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        // Anchor TOP-edge expanded cards/banners to the SAME topY as the collapsed pill so the
+        // Dynamic Island's upper edge stays glued to the camera cutout while blossoming downward
+        // (zero vertical jump on expand/collapse!).
+        val anchorHpx = if (edge == IslandScreenEdge.TOP && isExpanded) {
+            val anchorHdp = if (state.settings.matchCutoutSizeInIdle &&
+                state.cutout.hasCutout && state.cutout.heightPx > 0f
+            ) {
+                (state.cutout.heightPx / density).coerceIn(24f, 52f)
+            } else {
+                state.settings.idleHeightDp
+            }
+            (anchorHdp * density).toInt()
+        } else {
+            contentHpx
+        }
         val topY = computeOverlayTopY(
             cutout = state.cutout,
             edge = edge,
             isAccessibilityOverlay = isA11yOverlay,
-            contentHpx = contentHpx,
+            contentHpx = anchorHpx,
             padPx = padPx,
             topMarginDp = state.settings.topMarginDp,
             offsetYDp = state.settings.offsetYDp
@@ -844,6 +862,28 @@ class OverlayWindowHost @Inject constructor(
         }
 
         val horizontalSlack = (winW - contentWpx).coerceAtLeast(0)
+        val useCenterHorizontalGravity = edge == IslandScreenEdge.TOP || edge == IslandScreenEdge.BOTTOM
+        val resolvedGravity = if (useCenterHorizontalGravity) {
+            (if (edge == IslandScreenEdge.BOTTOM) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+        } else {
+            Gravity.TOP or Gravity.START
+        }
+        val resolvedX = if (useCenterHorizontalGravity) {
+            computeCenteredHorizontalOffsetPx(
+                cutout = state.cutout,
+                contentWidthPx = contentWpx,
+                winWidthPx = winW,
+                offsetXDp = state.settings.offsetXDp,
+                edgePaddingDp = 12f
+            )
+        } else {
+            (leftX - horizontalSlack / 2).coerceIn(0, (screenW - winW).coerceAtLeast(0))
+        }
+        val resolvedY = if (edge == IslandScreenEdge.BOTTOM) {
+            (14f * density).toInt()
+        } else {
+            topY
+        }
         return WindowManager.LayoutParams(
             winW,
             winH,
@@ -851,9 +891,9 @@ class OverlayWindowHost @Inject constructor(
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (leftX - horizontalSlack / 2).coerceIn(0, (screenW - winW).coerceAtLeast(0))
-            y = topY
+            gravity = resolvedGravity
+            x = resolvedX
+            y = resolvedY
             title = "DynamicIslandOverlay"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 blurBehindRadius = if (useRealGlassBlur) {
@@ -1163,6 +1203,25 @@ class OverlayWindowHost @Inject constructor(
  *   TOP-edge fallback windows automatically shift cleanly below `statusBarHeightPx + 3dp` until
  *   Accessibility Service connects and upgrades to `TYPE_ACCESSIBILITY_OVERLAY`.
  */
+internal fun computeCenteredHorizontalOffsetPx(
+    cutout: CutoutGeometry,
+    contentWidthPx: Int,
+    winWidthPx: Int,
+    offsetXDp: Float,
+    edgePaddingDp: Float = 12f
+): Int {
+    val screenW = cutout.screenWidthPx.coerceAtLeast(winWidthPx)
+    val clampedContentLeft = CutoutDetector.computeClampedLeftX(
+        cutout = cutout,
+        islandWidthPx = contentWidthPx.toFloat(),
+        offsetXDp = offsetXDp,
+        edgePaddingDp = edgePaddingDp
+    )
+    val contentCenterX = clampedContentLeft + contentWidthPx / 2f
+    val maxOffset = ((screenW - winWidthPx) / 2).coerceAtLeast(0)
+    return (contentCenterX - screenW / 2f).toInt().coerceIn(-maxOffset, maxOffset)
+}
+
 internal fun computeOverlayTopY(
     cutout: CutoutGeometry,
     edge: IslandScreenEdge,
